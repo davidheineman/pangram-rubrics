@@ -32,7 +32,7 @@
     <figure class="lead-figure">
       <div id="fig-features"></div>
       <p class="figure-label">Figure 1. The text features that best predict two AI-text detectors on Inkling 2 Mini answers.</p>
-      <figcaption class="cnote">[Gray labels are <b>programmatic features</b>, computed in code. Black labels are <b>LLM-judge features</b>, yes/no questions answered by Inkling 2 Small. Each dot is a ridge-regression coefficient on the detector's logit score, with prompt fixed effects, in standard deviations of that detector's score per standard deviation of the feature. Bars are 95% bootstrap intervals over prompts. Shown are the 10 most AI-like and 10 most human-like features; click the bracket for all of them, and hover a row for the exact question. –Claude]</figcaption>
+      <figcaption class="cnote">[Each dot is a <b>score gap</b>: how many points (out of 100) higher a detector scores answers that have the feature than answers to the same prompt that don't. For programmatic features, the gap is between answers in the top and bottom third of the feature, within a prompt. Gray labels are <b>programmatic features</b>, computed in code. Black labels are <b>LLM-judge features</b>, yes/no questions answered by Inkling 2 Small. Bars are 95% bootstrap intervals over prompts. Gaps are correlations: Figure 4 tests which features cause them. Shown are the 10 most clearly AI-like and 10 most clearly human-like features; click the bracket for all of them. –Claude]</figcaption>
     </figure>
 
     <div class="blog-content">
@@ -108,11 +108,11 @@
       </figure>
 
       <h3 id="word-length">Is it just word length?</h3>
-      <p class="cnote">[Mean word length (characters per word) is OpenPangram's largest coefficient, and within a prompt, answers with longer words score clearly higher (Figure 5, left). It isn't text length: every answer is 130–210 words, and word count alone predicts nothing. But changing it doesn't raise the score. Swapping in longer synonyms (+0.40 characters per word) <i>lowers</i> OpenPangram by 0.03 and Anagram by 0.09, and swapping in shorter ones lowers both by 0.03 (Figure 5, right). A judge rubric without word length works as well as one with it. So word length tracks something about how Inkling 2 Mini writes when it reads as AI. It is not a lever on the detector, and any swap away from the model's own word choices reads as less AI. –Claude]</p>
-      <figure class="figure is-wide">
+      <p class="cnote">[Mean word length (characters per word) is one of OpenPangram's strongest correlates. Within a prompt, the third of answers with the longest words score 5 points higher than the third with the shortest (Figure 5, top). It isn't text length: every answer is 130–210 words, and word count alone predicts nothing. But changing it doesn't raise the score. Swapping in longer synonyms (+0.40 characters per word) <i>lowers</i> OpenPangram by 0.03 and Anagram by 0.09, and swapping in shorter ones lowers both by 0.03 (Figure 5, bottom). A judge rubric without word length works as well as one with it. So word length tracks something about how Inkling 2 Mini writes when it reads as AI. It is not a lever on the detector, and any swap away from the model's own word choices reads as less AI. –Claude]</p>
+      <figure class="figure">
         <div id="fig-wordlen"></div>
         <p class="figure-label">Figure 5. Word length predicts the score, but changing it doesn't raise it.</p>
-        <figcaption class="cnote">[Left: answers binned by mean word length relative to their prompt's average, with 95% intervals. Right: the change in score when Inkling swaps words for longer or shorter synonyms (100 edits each), compared with control edits. –Claude]</figcaption>
+        <figcaption class="cnote">[Top: answers binned by mean word length relative to their prompt's average, with 95% intervals. Bottom: the change in score when Inkling swaps words for longer or shorter synonyms (100 edits each), compared with control edits. –Claude]</figcaption>
       </figure>
 
       <h2 id="evasion">Can a rubric fool the detectors?</h2>
@@ -125,7 +125,7 @@
       <figure class="figure is-wide">
         <div id="fig-evasion"></div>
         <p class="figure-label">Figure 6. Cost against detection for each way of rewriting Inkling 2 Mini's answers.</p>
-        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Passes as human</b> is the share of answers a detector scores at or below 0.5 (for Anagram, an official <code>ai_share</code> at or below 0.5), so higher is better. <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
+        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Passes as human</b> is the share of answers a detector scores at or below 0.5 (for Anagram, an official <code>ai_share</code> at or below 0.5), so higher is better. <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. The x-axis runs from expensive to cheap, so up and to the right is better. The dotted line connects the methods that no other method beats on both cost and pass rate. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
       </figure>
       <ul class="cnote">
         <li>[<b>OpenPangram is hard to fool.</b> Without intervention, 2% of answers pass as human. The best method, QUEST, gets that to 18%, for $13 per thousand answers. DPO gets 11% for $0.20 per thousand plus $3.43 once, with better quality than the original answers.</li>

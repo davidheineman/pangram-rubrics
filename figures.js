@@ -124,39 +124,42 @@
     return `<div class="tip-head">${esc(f.name)}</div><div class="tip-sub">${esc(desc)}</div>`;
   }
 
-  /* ---------- Figure 1: feature effects, collapsible around the middle ---------- */
+  /* ---------- Figure 1: score gap per feature, collapsible around the middle ---------- */
+  const G = (f, c) => f.gap[c];
+  const meanGap = (f) => d3.mean(CLF, (c) => G(f, c.key).gap);
+  // rank by how clearly the gap differs from zero (gap / half-width of its interval), so rare, noisy features don't lead
+  const zGap = (f) => d3.mean(CLF, (c) => G(f, c.key).gap / Math.max(0.25, (G(f, c.key).hi - G(f, c.key).lo) / 2));
   function featureEffects(el, nTop) {
     const root = document.getElementById(el);
     if (!root) return;
     let open = false;
-    const all = D.features.slice().sort((a, b) => meanCoef(b) - meanCoef(a));
+    const all = D.features.slice().sort((a, b) => meanGap(b) - meanGap(a));
     const body = document.createElement("div");
     root.appendChild(body);
     function rows() {
       if (open) return all.map((f) => ({ f })).concat([{ toggle: true }]);
-      const ai = all.filter((f) => meanCoef(f) > 0).slice(0, nTop);
-      const hu = all.filter((f) => meanCoef(f) <= 0).slice(-nTop);
-      return [...ai.map((f) => ({ f })), { toggle: true }, ...hu.map((f) => ({ f }))];
+      const byZ = all.slice().sort((a, b) => zGap(b) - zGap(a));
+      const ai = new Set(byZ.slice(0, nTop)), hu = new Set(byZ.slice(-nTop));
+      return [...all.filter((f) => ai.has(f)).map((f) => ({ f })), { toggle: true }, ...all.filter((f) => hu.has(f)).map((f) => ({ f }))];
     }
     function draw() {
       body.innerHTML = "";
       const rs = rows();
-      const W = Math.min(root.clientWidth || 900, 900), rowH = 22, M = { t: 6, r: 20, b: 44, l: Math.min(300, W * 0.4) };
+      const W = Math.min(root.clientWidth || 900, 980), rowH = 22, M = { t: 6, r: 200, b: 44, l: Math.min(290, W * 0.34) };
       const H = M.t + M.b + rowH * rs.length;
       const fs = rs.filter((r) => r.f).map((r) => r.f);
-      const lo = d3.min(fs, (f) => d3.min(CLF, (c) => f[c.key].lo)), hi = d3.max(fs, (f) => d3.max(CLF, (c) => f[c.key].hi));
-      const x = d3.scaleLinear().domain([Math.min(lo, -0.05), Math.max(hi, 0.05)]).nice().range([M.l, W - M.r]);
-      // shift left of centre: the labels on the left are visually lighter than the plot
-      const shift = Math.min(70, Math.max(0, ((root.clientWidth || W) - W) / 2 + 60));
+      const lo = d3.min(fs, (f) => d3.min(CLF, (c) => G(f, c.key).lo)), hi = d3.max(fs, (f) => d3.max(CLF, (c) => G(f, c.key).hi));
+      const x = d3.scaleLinear().domain([Math.min(lo, -1), Math.max(hi, 1)]).nice().range([M.l, W - M.r]);
+      const shift = 0;
       const svg = d3.select(body).append("svg").attr("class", "chart-svg").attr("width", W).attr("height", H)
         .style("display", "block").style("margin-left", `${Math.max(0, ((root.clientWidth || W) - W) / 2 - shift)}px`);
       svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(0,${H - M.b})`)
-        .call(d3.axisBottom(x).ticks(6).tickSize(-(H - M.t - M.b)).tickFormat(""));
+        .call(d3.axisBottom(x).ticks(7).tickSize(-(H - M.t - M.b)).tickFormat(""));
       svg.append("line").attr("x1", x(0)).attr("x2", x(0)).attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
-      svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(6).tickSizeOuter(0));
+      svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(7).tickFormat((v) => (v > 0 ? `+${v}` : v)).tickSizeOuter(0));
       svg.append("text").attr("class", "chart-axis-label").attr("x", M.l).attr("y", H - 8).text("← more human-like");
       svg.append("text").attr("class", "chart-axis-label").attr("x", W - M.r).attr("y", H - 8).attr("text-anchor", "end").text("more AI-like →");
-      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("ridge coefficient");
+      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("score gap (points out of 100)");
       const ys = {};
       rs.forEach((r, i) => {
         const g = svg.append("g").attr("transform", `translate(0,${M.t + i * rowH})`);
@@ -172,23 +175,24 @@
         g.append("text").attr("x", M.l - 10).attr("y", rowH / 2).attr("dy", "0.35em").attr("text-anchor", "end")
           .attr("font-size", 13).style("fill", KIND_COLOR[kindOf(f)]).text(trunc(f.name, 44));
         CLF.forEach((c, k) => {
-          const off = rowH * (0.32 + 0.36 * k);
-          g.append("line").attr("x1", x(f[c.key].lo)).attr("x2", x(f[c.key].hi)).attr("y1", off).attr("y2", off)
+          const off = rowH * (0.32 + 0.36 * k), v = G(f, c.key);
+          g.append("line").attr("x1", x(v.lo)).attr("x2", x(v.hi)).attr("y1", off).attr("y2", off)
             .attr("stroke", c.color).attr("stroke-width", 1.5).attr("stroke-opacity", 0.5);
-          g.append("circle").attr("cx", x(f[c.key].coef)).attr("cy", off).attr("r", 3.3).attr("fill", c.color);
+          g.append("circle").attr("cx", x(v.gap)).attr("cy", off).attr("r", 3.3).attr("fill", c.color);
         });
         g.append("rect").attr("class", "chart-hit").attr("width", W).attr("height", rowH)
           .on("mousemove", (e) => showTip(featureTip(f), e)).on("mouseleave", hideTip);
       });
-      svgLegend(svg, [...CLF.map((c) => ({ name: c.name, color: c.color })),
-        { name: "programmatic features", color: KIND_COLOR.surface, text: true }, { name: "LLM-judge features", color: KIND_COLOR.llm, text: true }],
-        M.l + 12, M.t + 6);
-      // annotate the strongest Anagram predictor
-      const top = all.slice().sort((a, b) => b.anagram.coef - a.anagram.coef)[0];
-      if (ys[top.id] != null) {
-        const tx = x(top.anagram.coef) + 4, ty = ys[top.id] + rowH * 0.68;
-        handNote(svg, `${top.name.replace(/ \(.*\)/, "")} is Anagram's strongest predictor:\nanswers that reuse fewer words score as more AI.\n+1 s.d. of it moves Anagram's score by +${top.anagram.coef.toFixed(2)} s.d.`,
-          [x(0.12), M.t + rowH * 15.2], [tx + 2, ty + 5], "middle", -0.18);
+      // legend at the bottom right (an empty corner: human-like features sit left of zero)
+      const items = [...CLF.map((c) => ({ name: c.name, color: c.color })),
+        { name: "programmatic features", color: KIND_COLOR.surface, text: true }, { name: "LLM-judge features", color: KIND_COLOR.llm, text: true }];
+      svgLegend(svg, items, W - M.r + 24, H - M.b - 18 * items.length - 14);
+      // note in the upper right, pointing at an easy-to-read feature
+      const ex = all.find((f) => f.name === "Broad closing takeaway") || fs[0];
+      if (ys[ex.id] != null) {
+        const v = G(ex, CLF[0].key);
+        handNote(svg, `answers that end on\na broad takeaway score\n${v.gap.toFixed(0)} points higher on\nOpenPangram than other\nanswers to the same prompt`,
+          [W - M.r / 2 + 6, M.t + rowH * 3.4], [x(v.hi) + 5, ys[ex.id] + rowH * 0.32], "middle", 0.15);
       }
     }
     draw();
@@ -200,33 +204,33 @@
     const root = document.getElementById(el);
     if (!root) return;
     const F = D.forward_full || D.forward;
-    const W = Math.min(root.clientWidth || 700, 640), H = 320, M = { t: 14, r: 20, b: 44, l: 52 };
     const kmax = F[CLF[0].key].length;
-    const x = d3.scaleLog().domain([1, kmax]).range([M.l, W - M.r]);
-    const lows = CLF.map((c) => F[c.key][0].pair_acc);
-    const y = d3.scaleLinear().domain([Math.min(0.5, d3.min(lows) - 0.02), 0.8]).range([H - M.b, M.t]);
+    const ks = [1, 2, 3, 5, 10, 20, 40, kmax].filter((k, i, a) => k <= kmax && a.indexOf(k) === i);
+    const W = Math.min(root.clientWidth || 700, 600), H = 300, M = { t: 14, r: 96, b: 44, l: 52 };
+    const x = d3.scalePoint().domain(ks).range([M.l + 12, W - M.r - 6]);
+    const at = (c, k) => F[c.key][k - 1];
+    const y = d3.scaleLinear().domain([0.45, 0.8]).range([H - M.b, M.t]);
     const svg = svgIn(root, W, H);
     svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
     svg.append("line").attr("x1", M.l).attr("x2", W - M.r).attr("y1", y(0.5)).attr("y2", y(0.5)).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
-    svg.append("text").attr("x", W - M.r).attr("y", y(0.5) - 4).attr("text-anchor", "end").attr("font-size", 11).style("fill", "#8a8a83").text("chance");
-    svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickValues([1, 2, 5, 10, 20, 50, kmax]).tickFormat(d3.format("d")).tickSizeOuter(0));
+    svg.append("text").attr("x", W - M.r + 6).attr("y", y(0.5)).attr("dy", "0.35em").attr("font-size", 11).style("fill", "#8a8a83").text("chance");
+    svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickFormat((k) => (k === kmax ? `all ${k}` : k)).tickSizeOuter(0));
     svg.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5, "%").tickSizeOuter(0));
-    svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("number of features (added greedily, log scale)");
+    svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("number of features (added greedily)");
     svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("pair accuracy (held-out)");
     CLF.forEach((c) => {
-      const pts = F[c.key];
-      svg.append("path").datum(pts).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((p) => x(p.k)).y((p) => y(p.pair_acc)));
-      svg.selectAll(null).data(pts.filter((p) => p.k <= 10 || p.k === kmax)).join("circle").attr("cx", (p) => x(p.k)).attr("cy", (p) => y(p.pair_acc)).attr("r", 3).attr("fill", c.color);
-      svg.selectAll(null).data(pts).join("rect").attr("x", (p) => x(p.k) - 4).attr("y", M.t).attr("width", 8).attr("height", H - M.t - M.b).attr("fill", "transparent")
-        .on("mousemove", (e, p) => showTip(`<div class="tip-head">${c.short}: ${p.k} feature${p.k > 1 ? "s" : ""}</div><div class="tip-sub">added: ${esc(p.name)}</div><div class="tip-row">pair accuracy<b>${pct(p.pair_acc)}</b></div>`, e))
+      const full = at(c, kmax).pair_acc;
+      svg.append("line").attr("x1", M.l).attr("x2", W - M.r).attr("y1", y(full)).attr("y2", y(full)).attr("stroke", c.color).attr("stroke-opacity", 0.45).attr("stroke-dasharray", "3 4");
+      const pts = ks.map((k) => ({ k, p: at(c, k) }));
+      svg.append("path").datum(pts).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((d) => x(d.k)).y((d) => y(d.p.pair_acc)));
+      svg.selectAll(null).data(pts).join("circle").attr("cx", (d) => x(d.k)).attr("cy", (d) => y(d.p.pair_acc)).attr("r", 3.5).attr("fill", c.color)
+        .on("mousemove", (e, d) => showTip(`<div class="tip-head">${c.short}: ${d.k} feature${d.k > 1 ? "s" : ""}</div><div class="tip-row">pair accuracy<b>${pct(d.p.pair_acc)}</b></div>`, e))
         .on("mouseleave", hideTip);
-      const last = pts[pts.length - 1];
-      svg.append("text").attr("x", x(last.k) - 4).attr("y", y(last.pair_acc) - 8).attr("text-anchor", "end").attr("font-size", 12).style("fill", c.color).text(c.short);
+      svg.append("text").attr("x", W - M.r + 6).attr("y", y(full)).attr("dy", "0.35em").attr("font-size", 12).style("fill", c.color).text(c.short);
     });
-    const op = F[CLF[0].key], an = F[CLF[1].key];
-    const share = (pts) => (pts[9].pair_acc - 0.5) / (pts[pts.length - 1].pair_acc - 0.5);
-    handNote(svg, `the top 10 features recover ${pct(share(op))} of\nOpenPangram's accuracy with all ${kmax}\n(${pct(share(an))} for Anagram)`,
-      [x(2.6), y(0.775)], [x(10), y(op[9].pair_acc) - 6], "middle", -0.2);
+    const op = F[CLF[0].key];
+    const share = (op[9].pair_acc - 0.5) / (op[kmax - 1].pair_acc - 0.5);
+    handNote(svg, `the top 10 features recover\n${pct(share)} of OpenPangram's accuracy`, [x(3), y(0.775)], [x(10) - 3, y(op[9].pair_acc) - 7], "middle", -0.2);
   }
 
   /* ---------- judge: agreement by rubric size ---------- */
@@ -257,7 +261,7 @@
       svg.append("text").attr("x", x(last.n) + 6).attr("y", y(last.v.acc) + 16).attr("text-anchor", "end").attr("font-size", 12).style("fill", c.color).text(c.short);
     });
     const a0 = C.no_rubric[CLF[0].key].acc, a12 = C.top12[CLF[0].key].acc;
-    handNote(svg, `a 12-feature rubric lifts the judge\nfrom ${pct(a0)} to ${pct(a12)} agreement with OpenPangram`,
+    handNote(svg, `an LLM judge with a 12-feature rubric\nagrees with OpenPangram ${pct(a12)} of the time`,
       [x(3), y(0.81)], [x(12) - 6, y(a12) - 3], "middle", -0.15);
     const pre = document.getElementById("judge-rubric");
     if (pre && C.top12) pre.textContent = C.top12.rubric_text.trim();
@@ -267,43 +271,43 @@
   function wordLength(el) {
     const root = document.getElementById(el);
     if (!root || !D.word_length) return;
-    legend(root, CLF);
-    const wrap = document.createElement("div");
-    wrap.className = "chart-row";
-    root.appendChild(wrap);
-    const W = Math.min(((root.clientWidth || 900) - 30) / 2, 380), H = 260, M = { t: 26, r: 14, b: 44, l: 52 };
-    const left = svgIn(wrap, W, H).style("margin", "0");
+    const W = Math.min(root.clientWidth || 620, 620), M = { t: 26, r: 140, b: 44, l: 56 };
+    // top: within-prompt binned relation
+    const H1 = 250;
+    const top = svgIn(root, W, H1);
     const pts = CLF.flatMap((c) => D.word_length[c.key]);
     const x = d3.scaleLinear().domain(d3.extent(pts, (p) => p.x)).nice().range([M.l, W - M.r]);
-    const y = d3.scaleLinear().domain([d3.min(pts, (p) => p.lo), d3.max(pts, (p) => p.hi)]).nice().range([H - M.b, M.t]);
-    left.append("text").attr("class", "chart-title").attr("x", M.l).attr("y", 14).text("Correlation, within prompt");
-    left.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
-    left.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
-    left.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSizeOuter(0));
-    left.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("word length − prompt mean (chars)");
-    left.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("logit score − prompt mean");
+    const y = d3.scaleLinear().domain([d3.min(pts, (p) => p.lo), d3.max(pts, (p) => p.hi)]).nice().range([H1 - M.b, M.t]);
+    top.append("text").attr("class", "chart-title").attr("x", (M.l + W - M.r) / 2).attr("y", 14).attr("text-anchor", "middle").text("Answers with longer words score higher");
+    top.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
+    top.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H1 - M.b})`).call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
+    top.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSizeOuter(0));
+    top.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H1 - 8).attr("text-anchor", "middle").text("word length vs. prompt average (chars)");
+    top.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H1 - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("logit score vs. prompt average");
     CLF.forEach((c) => {
       const d = D.word_length[c.key];
-      left.selectAll(null).data(d).join("line").attr("x1", (p) => x(p.x)).attr("x2", (p) => x(p.x)).attr("y1", (p) => y(p.lo)).attr("y2", (p) => y(p.hi)).attr("stroke", c.color).attr("stroke-opacity", 0.5);
-      left.append("path").datum(d).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((p) => x(p.x)).y((p) => y(p.y)));
-      left.selectAll(null).data(d).join("circle").attr("cx", (p) => x(p.x)).attr("cy", (p) => y(p.y)).attr("r", 3.2).attr("fill", c.color);
+      top.selectAll(null).data(d).join("line").attr("x1", (p) => x(p.x)).attr("x2", (p) => x(p.x)).attr("y1", (p) => y(p.lo)).attr("y2", (p) => y(p.hi)).attr("stroke", c.color).attr("stroke-opacity", 0.5);
+      top.append("path").datum(d).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((p) => x(p.x)).y((p) => y(p.y)));
+      top.selectAll(null).data(d).join("circle").attr("cx", (p) => x(p.x)).attr("cy", (p) => y(p.y)).attr("r", 3.2).attr("fill", c.color);
     });
-    const right = svgIn(wrap, W, H).style("margin", "0");
+    svgLegend(top, CLF.map((c) => ({ name: c.name, color: c.color })), W - M.r + 10, M.t + 4);
+    // bottom: synonym-swap edits vs control
+    const H2 = 190, L = 140;
+    const bot = svgIn(root, W, H2).style("margin-top", "18px");
     const rows = [["longer_words", "longer synonyms"], ["shorter_words", "shorter synonyms"], ["control", "control edit"]];
     const get = (dir) => D.causal.find((r) => r.direction === dir);
     const vals = rows.flatMap(([d]) => CLF.flatMap((c) => [get(d)[c.key].lo, get(d)[c.key].hi]));
-    const L = 112;
     const xr = d3.scaleLinear().domain([Math.min(-0.02, d3.min(vals)), Math.max(0.02, d3.max(vals))]).nice().range([L, W - M.r]);
-    const band = d3.scaleBand().domain(rows.map((r) => r[0])).range([M.t, H - M.b]).padding(0.25);
-    right.append("text").attr("class", "chart-title").attr("x", L).attr("y", 14).text("Intervention");
-    right.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(xr).ticks(4).tickSize(-(H - M.t - M.b)).tickFormat(""));
-    right.append("line").attr("x1", xr(0)).attr("x2", xr(0)).attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
-    right.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(xr).ticks(4).tickSizeOuter(0));
-    right.append("text").attr("class", "chart-axis-label").attr("x", (L + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("change in score after the edit");
+    const band = d3.scaleBand().domain(rows.map((r) => r[0])).range([M.t, H2 - M.b]).padding(0.25);
+    bot.append("text").attr("class", "chart-title").attr("x", (L + W - M.r) / 2).attr("y", 14).attr("text-anchor", "middle").text("…but swapping in longer words lowers the score");
+    bot.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(0,${H2 - M.b})`).call(d3.axisBottom(xr).ticks(5).tickSize(-(H2 - M.t - M.b)).tickFormat(""));
+    bot.append("line").attr("x1", xr(0)).attr("x2", xr(0)).attr("y1", M.t).attr("y2", H2 - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
+    bot.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H2 - M.b})`).call(d3.axisBottom(xr).ticks(5).tickSizeOuter(0));
+    bot.append("text").attr("class", "chart-axis-label").attr("x", (L + W - M.r) / 2).attr("y", H2 - 8).attr("text-anchor", "middle").text("change in score after the edit");
     rows.forEach(([d, label]) => {
-      const g = right.append("g").attr("transform", `translate(0,${band(d)})`);
+      const g = bot.append("g").attr("transform", `translate(0,${band(d)})`);
       const r = get(d);
-      g.append("text").attr("x", L - 8).attr("y", band.bandwidth() / 2).attr("dy", "0.35em").attr("text-anchor", "end").attr("font-size", 12.5).style("fill", "#222").text(label);
+      g.append("text").attr("x", L - 10).attr("y", band.bandwidth() / 2).attr("dy", "0.35em").attr("text-anchor", "end").attr("font-size", 13).style("fill", "#222").text(label);
       CLF.forEach((c, k) => {
         const off = band.bandwidth() * (0.3 + 0.4 * k);
         g.append("line").attr("x1", xr(r[c.key].lo)).attr("x2", xr(r[c.key].hi)).attr("y1", off).attr("y2", off).attr("stroke", c.color).attr("stroke-opacity", 0.55).attr("stroke-width", 1.6);
@@ -336,19 +340,24 @@
     root.appendChild(wrap);
     const W = Math.min(((root.clientWidth || 900) - 30) / 2, 480), H = 400, M = { t: 28, r: 16, b: 46, l: 50 };
     const costs = keys.map((k) => 1000 * E[k].usd_per_output);
-    const x = d3.scaleLog().domain([d3.min(costs) / 1.8, d3.max(costs) * 2.2]).range([M.l, W - M.r]);
+    const x = d3.scaleLog().domain([d3.max(costs) * 2.2, d3.min(costs) / 1.8]).range([M.l, W - M.r]);  // cheaper to the right
     const lowest = d3.min(keys, (k) => d3.min(CLF, (c) => E[k][c.key].flagged));
     const highest = 1 - lowest;
     const y = d3.scaleLinear().domain([0, Math.min(1, Math.ceil((highest + 0.06) * 10) / 10)]).range([H - M.b, M.t]);
     CLF.forEach((c) => {
       const svg = svgIn(wrap, W, H).style("margin", "0");
-      svg.append("text").attr("class", "chart-title").attr("x", M.l).attr("y", 14).text(c.name);
+      svg.append("text").attr("class", "chart-title").attr("x", (M.l + W - M.r) / 2).attr("y", 14).attr("text-anchor", "middle").text(c.name);
       svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
-      svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickValues([0.1, 0.3, 1, 3, 10, 30].filter((v) => v >= x.domain()[0] && v <= x.domain()[1])).tickFormat((v) => `$${v}`).tickSizeOuter(0));
+      svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickValues([0.1, 0.3, 1, 3, 10, 30].filter((v) => v <= x.domain()[0] && v >= x.domain()[1])).tickFormat((v) => `$${v}`).tickSizeOuter(0));
       svg.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5, "%").tickSizeOuter(0));
-      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("cost per 1K outputs (log scale)");
+      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("cost per 1K outputs (log scale, cheaper →)");
       svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("passes as human (higher is better)");
       const pts = keys.map((k) => ({ k, x: x(1000 * E[k].usd_per_output), y: y(1 - E[k][c.key].flagged) }));
+      // Pareto frontier: methods that no other method beats on both cost and pass rate
+      const front = keys.filter((k) => !keys.some((o) => o !== k && E[o].usd_per_output <= E[k].usd_per_output
+        && (1 - E[o][c.key].flagged) >= (1 - E[k][c.key].flagged) && (E[o].usd_per_output < E[k].usd_per_output || E[o][c.key].flagged < E[k][c.key].flagged)))
+        .map((k) => [x(1000 * E[k].usd_per_output), y(1 - E[k][c.key].flagged)]).sort((a, b) => a[0] - b[0]);
+      svg.append("path").attr("d", d3.line()(front)).attr("fill", "none").attr("stroke", "#9a9993").attr("stroke-width", 1.2).attr("stroke-dasharray", "4 4");
       // greedy label placement: try spots around each point, keep the first that hits no other label or point
       const boxes = pts.map((p) => ({ x0: p.x - 6, x1: p.x + 6, y0: p.y - 6, y1: p.y + 6 }));
       const hit = (b) => boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0)
@@ -385,7 +394,7 @@
       });
       if (c.key === CLF[0].key && E.quest) {
         const q = pts.find((p) => p.k === "quest");
-        handNote(svg, `QUEST is the most effective\nand the most expensive`, [q.x - 70, q.y - 58], [q.x - 3, q.y - 8], "middle", 0.2);
+        handNote(svg, `QUEST is the most effective\nand the most expensive`, [q.x + 80, q.y - 58], [q.x + 3, q.y - 8], "middle", -0.2);
       }
       pts.forEach((p) => {
         const m = METHODS[p.k];
@@ -455,14 +464,13 @@
     const ids = [...new Set(D.causal.filter((r) => r.direction === "add").map((r) => r.id))];
     function draw() {
       lg.innerHTML = "";
-      legend(lg, [{ name: "add the feature", color: color() }, { name: "remove it", color: color(), hollow: true }, { name: "control edits, 95% CI", color: "#bbb" }]);
       body.innerHTML = "";
       const rows = ids.map((id) => {
         const a = D.causal.find((r) => r.id === id && r.direction === "add"), b = D.causal.find((r) => r.id === id && r.direction === "remove");
         return { id, up: a, down: b, name: a.name, question: a.question };
       });
       rows.sort((p, q) => q.up[clf].mean - p.up[clf].mean);
-      const W = Math.min(root.clientWidth || 900, 940), rowH = 24, M = { t: 6, r: 20, b: 44, l: Math.min(320, W * 0.42) };
+      const W = Math.min(root.clientWidth || 900, 980), rowH = 24, M = { t: 6, r: 190, b: 44, l: Math.min(290, W * 0.34) };
       const H = M.t + M.b + rowH * rows.length;
       const vals = D.causal.filter((r) => r.id !== "word_len").flatMap((r) => [r[clf].lo, r[clf].hi]);
       const x = d3.scaleLinear().domain([Math.min(-0.05, d3.min(vals)), Math.max(0.05, d3.max(vals))]).nice().range([M.l, W - M.r]);
@@ -473,9 +481,18 @@
       svg.append("line").attr("x1", x(0)).attr("x2", x(0)).attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
       svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(6).tickSizeOuter(0));
       svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("change in detector score after the edit");
+      const lgd = svg.append("g").attr("transform", `translate(${W - M.r + 18},${M.t + 10})`);
+      [["add the feature", false], ["remove it", true]].forEach(([name, hollow], i) => {
+        const r = lgd.append("g").attr("transform", `translate(0,${i * 20})`);
+        r.append("circle").attr("cx", 6).attr("r", 4).attr("fill", hollow ? "#fff" : color()).attr("stroke", color()).attr("stroke-width", 1.5);
+        r.append("text").attr("x", 18).attr("dy", "0.35em").attr("font-size", 12.5).style("fill", "#333").text(name);
+      });
+      const cr = lgd.append("g").attr("transform", "translate(0,40)");
+      cr.append("rect").attr("x", 0).attr("y", -6).attr("width", 12).attr("height", 12).attr("fill", "#bbb").attr("fill-opacity", 0.5);
+      cr.append("text").attr("x", 18).attr("dy", "0.35em").attr("font-size", 12.5).style("fill", "#333").text("control edits (95% CI)");
       rows.forEach((r, i) => {
         const g = svg.append("g").attr("transform", `translate(0,${M.t + i * rowH})`);
-        g.append("text").attr("x", M.l - 10).attr("y", rowH / 2).attr("dy", "0.35em").attr("text-anchor", "end").attr("font-size", 13).style("fill", KIND_COLOR.llm).text(trunc(r.name, 46));
+        g.append("text").attr("x", M.l - 10).attr("y", rowH / 2).attr("dy", "0.35em").attr("text-anchor", "end").attr("font-size", 13).style("fill", KIND_COLOR.llm).text(trunc(r.name, 40));
         for (const [key, off, hollow] of [["up", 0.32, false], ["down", 0.68, true]]) {
           const v = r[key];
           if (!v) continue;
