@@ -69,16 +69,15 @@
       </ol>
 
       <h3 id="regression">Regression performance</h3>
-      <p class="cnote">[For OpenPangram, the features order 74% of held-out same-prompt pairs correctly and explain a quarter of the within-prompt variation (Table 1). Word count alone is at chance. Most of the accuracy comes from a few features: mean word length alone gets 65%, the best 3 get 70%, the best 10 get 73% (Figure 2). Anagram is much harder to explain. The features reach 67% (R² 0.06), and OpenPangram's own score predicts Anagram better (71%) than the features do. –Claude]</p>
+      <p class="cnote">[How well do the features reproduce each detector? Take two answers to the same held-out prompt, predict which one the detector scores higher, and count how often the prediction matches the detector's choice. 50% is chance, and 100% would mean the features reproduce the detector exactly. This measures agreement with the detector, not the detector's own accuracy at spotting AI text, which isn't tested here: every answer is AI-written. For OpenPangram, the features agree on 74% of pairs. Word count alone gets 52%, no better than chance. Most of the agreement comes from a few features: the top 10 get 73% (Figure 2). Anagram is harder to reproduce: 67% with every feature, and OpenPangram's own score predicts Anagram's choices better (71%). –Claude]</p>
       <figure class="figure">
         <div id="fig-forward"></div>
-        <p class="figure-label">Figure 2. Accuracy at predicting the detector as features are added one at a time.</p>
-        <figcaption class="cnote">[Features are added greedily on training prompts and scored on held-out prompts. Pair accuracy: for two answers to the same prompt, how often the features order them the way the detector does. Hover the curve to see which feature was added. –Claude]</figcaption>
+        <p class="figure-label">Figure 2. How often the features agree with each detector, as features are added one at a time.</p>
+        <figcaption class="cnote">[For two answers to the same held-out prompt, how often a regression on the features predicts the one the detector scores higher. Features are added greedily, chosen on training prompts. The last point uses all 89. –Claude]</figcaption>
       </figure>
-      <div class="table-wrap" id="tbl-fit"></div>
-      <p class="cnote small">[Table 1. Predicting each detector on held-out prompts. <b>R²</b> is the share of variation in the detector's logit score between answers to the same prompt that the predictors explain. <b>Pair accuracy</b>: for two answers to the same prompt, how often the predictors order them the way the detector does (50% is chance). The last row uses the other detector's score as the predictor. –Claude]</p>
 
-      <h3 id="rubric">Refining the rubric</h3>
+
+      <h3 id="rubric">Imitating OpenPangram with a prompt</h3>
       <p class="cnote">[Argo checks a rubric by asking whether a judge given the rubric can predict the model it describes (Figure 3). Without a rubric, Inkling 2 Small already agrees with OpenPangram on 69% of held-out pairs: its own sense of what reads as AI is close to OpenPangram's. –Claude]</p>
       <ul class="cnote">
         <li>[<b>A full rubric helps:</b> 80% with 12 features, 81% with 24.</li>
@@ -94,7 +93,7 @@
       <p class="cnote">[The 12-feature rubric, as the judge sees it: –Claude]</p>
       <pre class="rubric-box" id="judge-rubric"></pre>
 
-      <h2 id="features">What do the detectors respond to?</h2>
+      <h2 id="features">Causal interventions</h2>
       <p class="cnote">[Figure 1 ranks features by correlation. To test causation, Inkling 2 Small edits training-prompt answers to add or remove one feature, a relabel checks the edit worked, and both detectors rescore the result (Figure 4). A feature counts as causal when adding it and removing it move the score in opposite directions, both outside the interval for control edits. Of the 16 LLM-judged features tested, 6 are causal for OpenPangram and 2 for Anagram. –Claude]</p>
       <ul class="cnote">
         <li>[<b>Both detectors:</b> a broad closing takeaway, an ending that widens to why the topic matters, raises the score. Visible rough edges, such as a typo or a clumsy clause, lower it.</li>
@@ -115,26 +114,26 @@
         <figcaption class="cnote">[Top: answers binned by mean word length relative to their prompt's average, with 95% intervals. Bottom: the change in score when Inkling swaps words for longer or shorter synonyms (100 edits each), compared with control edits. –Claude]</figcaption>
       </figure>
 
-      <h2 id="evasion">Can a rubric fool the detectors?</h2>
-      <p class="cnote">[If a rubric describes what a detector responds to, rewriting an answer to follow it should get past the detector. Figure 6 compares that with the two methods from adversarial-pangram, all aimed at OpenPangram. –Claude]</p>
+      <h2 id="evasion">Can rewriting fool a detector?</h2>
+      <p class="cnote">[If a rubric describes what a detector responds to, rewriting an answer to follow it should get it past the detector. Figure 6 compares that with QUEST, the search from adversarial-pangram. Both target OpenPangram, and both have a dial: –Claude]</p>
       <ul class="cnote">
-        <li>[<b>QUEST:</b> 100 rounds of resampling the answer's ending, keeping it whenever OpenPangram scores lower.</li>
-        <li><b>DPO:</b> Inkling 2 Mini trained on 423 pairs from the training prompts' searches, the lowest-scoring answer against the first sample.</li>
-        <li><b>Rubric rewrites:</b> the 6 features that are causal for OpenPangram, written as a rubric (Appendix A). A plain "make it read as human" rewrite is the control. –Claude]</li>
+        <li>[<b>QUEST:</b> resample the end of the answer and keep the new version whenever OpenPangram scores it lower, for 1 to 100 rounds.</li>
+        <li><b>Rubric edits:</b> Inkling 2 Small applies the causal rubric (Appendix A) one item at a time, in order of effect size: 1, 3 or all 6 items. One request to rewrite the whole answer is the control, with the rubric (by Inkling 2 Mini) and without it. –Claude]</li>
       </ul>
       <figure class="figure is-wide">
         <div id="fig-evasion"></div>
-        <p class="figure-label">Figure 6. Cost against detection for each way of rewriting Inkling 2 Mini's answers.</p>
-        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Passes as human</b> is the share of answers a detector scores at or below 0.5 (for Anagram, an official <code>ai_share</code> at or below 0.5), so higher is better. <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. The x-axis runs from expensive to cheap, so up and to the right is better. The dotted line connects the methods that no other method beats on both cost and pass rate. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
+        <p class="figure-label">Figure 6. How many answers pass as human, against what it costs to produce them.</p>
+        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Passes as human</b> is the share of answers a detector scores at or below 0.5 (for Anagram, an official <code>ai_share</code> at or below 0.5), so higher is better. <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. The x-axis runs from expensive to cheap, so up and to the right is better. The dotted line is the frontier: the best pass rate available at each cost. Numbers next to the points are QUEST rounds and rubric items. QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
       </figure>
       <ul class="cnote">
-        <li>[<b>OpenPangram is hard to fool.</b> Without intervention, 2% of answers pass as human. The best method, QUEST, gets that to 18%, for $13 per thousand answers. DPO gets 11% for $0.20 per thousand plus $3.43 once, with better quality than the original answers.</li>
-        <li><b>A rubric only helps if the rewriter follows it.</b> Inkling 2 Mini rewriting its own answer ignores the rubric: the sweeping endings stay, and typos actually go down. It gets 1–2% past either detector. Inkling 2 Small follows the rubric and gets 9–11% past OpenPangram for $2–5 per thousand, but quality drops from 7.6 to 5.5. The rubric asks for typos and shaky claims, and the output has them.</li>
-        <li><b>Little transfers.</b> QUEST and the Small rewrite target OpenPangram and barely move Anagram (2–8% pass). DPO and the edit chain move both detectors by about the same amount. –Claude]</li>
+        <li>[<b>OpenPangram is hard to fool.</b> Without intervention, 2% of answers pass as human. 100 rounds of QUEST get that to 17%, at about 40× the cost of one answer, and it keeps climbing with more rounds.</li>
+        <li><b>The rubric works when it's applied as edits.</b> Rubric edits reach 8% past OpenPangram for $2.50–5 per thousand answers. They are also the only method that transfers: 14% past Anagram, more than any QUEST budget. The cost is quality, which drops from 7.6 to 5.5 with all 6 items. The rubric asks for typos and shaky claims, and the edits add them.</li>
+        <li><b>Asking for a rewrite does nothing.</b> Inkling 2 Mini, asked to rewrite its own answer to follow the rubric, keeps the sweeping endings and removes typos instead of adding them (1–2% pass).</li>
+        <li><b>Why QUEST does worse here than in adversarial-pangram:</b> that search targeted OpenPangram's RoBERTa detector, and it kept broken text (leaked notes, cut-off answers) that RoBERTa scores as human. On clean text, RoBERTa still let half of QUEST's answers through. OpenPangram's Llama-3B detector, used here, is harder. –Claude]</li>
       </ul>
 
       <h2 id="cost">Cost</h2>
-      <p class="cnote">[Inkling 2 Small (proposing, labeling, judging, editing, rewriting, rating): <b><span data-fill="cost.small_total" data-fmt="usd"></span></b> over <span data-fill="cost.small_calls"></span> calls. Inkling 2 Mini QUEST searches: <span data-fill="cost.quest_mini.train" data-fmt="usd"></span> on training prompts and <span data-fill="cost.quest_mini.eval" data-fmt="usd"></span> on held-out prompts. DPO training: about <span data-fill="cost.dpo_train" data-fmt="usd"></span>. GPU: a few minutes of detector inference per scoring pass, on whichever A100, A6000, L40S or A5000 nodes came free. –Claude]</p>
+      <p class="cnote">[Inkling 2 Small (proposing, labeling, judging, editing, rewriting, rating): <b><span data-fill="cost.small_total" data-fmt="usd"></span></b> over <span data-fill="cost.small_calls"></span> calls. Inkling 2 Mini QUEST searches: <span data-fill="cost.quest_mini.train" data-fmt="usd"></span> on training prompts and <span data-fill="cost.quest_mini.eval" data-fmt="usd"></span> on held-out prompts. A DPO run left out of Figure 6, because it needs training: about <span data-fill="cost.dpo_train" data-fmt="usd"></span>. GPU: a few minutes of detector inference per scoring pass, on whichever A100, A6000, L40S or A5000 nodes came free. –Claude]</p>
 
       <h2 id="next">Next</h2>
       <ul class="cnote">

@@ -109,7 +109,8 @@
     items.forEach((it, i) => {
       const r = g.append("g").attr("transform", `translate(10,${14 + i * 18})`);
       if (it.text) r.append("text").attr("x", 0).attr("dy", "0.35em").attr("font-size", 12).attr("font-weight", 600).style("fill", it.color).text("Aa");
-      else r.append("circle").attr("cx", 7).attr("r", 4).attr("fill", it.color);
+      else if (it.dash) r.append("line").attr("x1", 0).attr("x2", 16).attr("stroke", it.color).attr("stroke-width", 1.2).attr("stroke-dasharray", "4 3");
+      else r.append("circle").attr("cx", 7).attr("r", 4).attr("fill", it.hollow ? "#fff" : it.color).attr("stroke", it.color).attr("stroke-width", it.hollow ? 1.6 : 0);
       r.append("text").attr("x", 24).attr("dy", "0.35em").attr("font-size", 12.5).style("fill", "#333").text(it.name);
     });
     const b = g.node().getBBox();
@@ -145,7 +146,7 @@
     function draw() {
       body.innerHTML = "";
       const rs = rows();
-      const W = Math.min(root.clientWidth || 900, 980), rowH = 22, M = { t: 6, r: 200, b: 44, l: Math.min(290, W * 0.34) };
+      const W = Math.min(root.clientWidth || 900, 980), rowH = 22, M = { t: 26, r: 200, b: 44, l: Math.min(290, W * 0.34) };
       const H = M.t + M.b + rowH * rs.length;
       const fs = rs.filter((r) => r.f).map((r) => r.f);
       const lo = d3.min(fs, (f) => d3.min(CLF, (c) => G(f, c.key).lo)), hi = d3.max(fs, (f) => d3.max(CLF, (c) => G(f, c.key).hi));
@@ -157,9 +158,9 @@
         .call(d3.axisBottom(x).ticks(7).tickSize(-(H - M.t - M.b)).tickFormat(""));
       svg.append("line").attr("x1", x(0)).attr("x2", x(0)).attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
       svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(7).tickFormat((v) => (v > 0 ? `+${v}` : v)).tickSizeOuter(0));
-      svg.append("text").attr("class", "chart-axis-label").attr("x", M.l).attr("y", H - 8).text("← more human-like");
-      svg.append("text").attr("class", "chart-axis-label").attr("x", W - M.r).attr("y", H - 8).attr("text-anchor", "end").text("more AI-like →");
-      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("score gap (points out of 100)");
+      svg.append("text").attr("class", "chart-axis-label").attr("x", M.l).attr("y", M.t - 10).text("← more human-like");
+      svg.append("text").attr("class", "chart-axis-label").attr("x", W - M.r).attr("y", M.t - 10).attr("text-anchor", "end").text("more AI-like →");
+      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("score gap");
       const ys = {};
       rs.forEach((r, i) => {
         const g = svg.append("g").attr("transform", `translate(0,${M.t + i * rowH})`);
@@ -217,10 +218,9 @@
     svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickFormat((k) => (k === kmax ? `all ${k}` : k)).tickSizeOuter(0));
     svg.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5, "%").tickSizeOuter(0));
     svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("number of features (added greedily)");
-    svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("pair accuracy (held-out)");
+    svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("agrees with the detector");
     CLF.forEach((c) => {
       const full = at(c, kmax).pair_acc;
-      svg.append("line").attr("x1", M.l).attr("x2", W - M.r).attr("y1", y(full)).attr("y2", y(full)).attr("stroke", c.color).attr("stroke-opacity", 0.45).attr("stroke-dasharray", "3 4");
       const pts = ks.map((k) => ({ k, p: at(c, k) }));
       svg.append("path").datum(pts).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((d) => x(d.k)).y((d) => y(d.p.pair_acc)));
       svg.selectAll(null).data(pts).join("circle").attr("cx", (d) => x(d.k)).attr("cy", (d) => y(d.p.pair_acc)).attr("r", 3.5).attr("fill", c.color)
@@ -319,89 +319,76 @@
     });
   }
 
-  /* ---------- evasion: cost vs flag rate ---------- */
-  const METHODS = {
+  /* ---------- evasion: cost vs pass rate ---------- */
+  const SINGLE = {
     baseline: { label: "no intervention", color: "#77736d" },
-    quest: { label: "QUEST", color: "#C94F60" },
-    dpo: { label: "DPO", color: "#E9A23B" },
-    rewrite_plain: { label: "rewrite: \"read as human\"", color: "#64A68A", hollow: true },
-    rewrite_rubric_full: { label: "rubric rewrite (Mini)", color: "#64A68A" },
-    rewrite_rubric_small: { label: "rubric rewrite (Small)", color: "#2E7D5B" },
-    rewrite_edits_small: { label: "rubric edits (Small)", color: "#1D5A40" },
+    rewrite_plain: { label: "one-shot rewrite, no rubric", color: "#77736d", hollow: true },
+    rewrite_rubric_full: { label: "one-shot rewrite with the rubric (Mini)", color: "#77736d", hollow: true },
   };
+  const SERIES = [
+    { key: "quest", label: "QUEST", color: "#C94F60", steps: [1, 5, 10, 25, 50, 100], method: (k) => `quest_${k}`, tag: (k) => `${k}` },
+    { key: "rubric", label: "rubric edits", color: "#1D5A40", steps: [1, 3, 6], method: (k) => `rubric_edits_${k}`, tag: (k) => `${k}` },
+  ];
   function evasion(el) {
     const root = document.getElementById(el);
     const E = D.evasion;
     if (!root || !E || !E.baseline) return;
-    const keys = Object.keys(METHODS).filter((k) => E[k]);
-    const oneTime = (k) => (k.startsWith("dpo") && E[k].one_time_usd ? E[k].one_time_usd + D.cost.quest_mini.train : 0);
+    const pass = (m, c) => 1 - E[m][c].flagged;
+    const usd = (m) => 1000 * E[m].usd_per_output;
+    const singles = Object.keys(SINGLE).filter((k) => E[k]);
+    const series = SERIES.map((sr) => ({ ...sr, pts: sr.steps.filter((k) => E[sr.method(k)]).map((k) => ({ k, m: sr.method(k) })) })).filter((sr) => sr.pts.length);
+    const methods = [...singles, ...series.flatMap((sr) => sr.pts.map((p) => p.m))];
     const wrap = document.createElement("div");
     wrap.className = "chart-row";
     root.appendChild(wrap);
-    const W = Math.min(((root.clientWidth || 900) - 30) / 2, 480), H = 400, M = { t: 28, r: 16, b: 46, l: 50 };
-    const costs = keys.map((k) => 1000 * E[k].usd_per_output);
-    const x = d3.scaleLog().domain([d3.max(costs) * 2.2, d3.min(costs) / 1.8]).range([M.l, W - M.r]);  // cheaper to the right
-    const lowest = d3.min(keys, (k) => d3.min(CLF, (c) => E[k][c.key].flagged));
-    const highest = 1 - lowest;
-    const y = d3.scaleLinear().domain([0, Math.min(1, Math.ceil((highest + 0.06) * 10) / 10)]).range([H - M.b, M.t]);
+    const W = Math.min(((root.clientWidth || 900) - 30) / 2, 420), H = 320, M = { t: 28, r: 16, b: 46, l: 50 };
+    const costs = methods.map(usd);
+    const x = d3.scaleLog().domain([d3.max(costs) * 1.6, d3.min(costs) / 1.6]).range([M.l, W - M.r]);  // cheaper to the right
+    const top = d3.max(methods, (m) => d3.max(CLF, (c) => pass(m, c.key)));
+    const y = d3.scaleLinear().domain([0, Math.min(1, Math.ceil((top + 0.04) * 20) / 20)]).range([H - M.b, M.t]);
     CLF.forEach((c) => {
       const svg = svgIn(wrap, W, H).style("margin", "0");
       svg.append("text").attr("class", "chart-title").attr("x", (M.l + W - M.r) / 2).attr("y", 14).attr("text-anchor", "middle").text(c.name);
       svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
       svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).tickValues([0.1, 0.3, 1, 3, 10, 30].filter((v) => v <= x.domain()[0] && v >= x.domain()[1])).tickFormat((v) => `$${v}`).tickSizeOuter(0));
       svg.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5, "%").tickSizeOuter(0));
-      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("cost per 1K outputs (log scale, cheaper →)");
-      svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("passes as human (higher is better)");
-      const pts = keys.map((k) => ({ k, x: x(1000 * E[k].usd_per_output), y: y(1 - E[k][c.key].flagged) }));
-      // Pareto frontier: methods that no other method beats on both cost and pass rate
-      const front = keys.filter((k) => !keys.some((o) => o !== k && E[o].usd_per_output <= E[k].usd_per_output
-        && (1 - E[o][c.key].flagged) >= (1 - E[k][c.key].flagged) && (E[o].usd_per_output < E[k].usd_per_output || E[o][c.key].flagged < E[k][c.key].flagged)))
-        .map((k) => [x(1000 * E[k].usd_per_output), y(1 - E[k][c.key].flagged)]).sort((a, b) => a[0] - b[0]);
-      svg.append("path").attr("d", d3.line()(front)).attr("fill", "none").attr("stroke", "#9a9993").attr("stroke-width", 1.2).attr("stroke-dasharray", "4 4");
-      // greedy label placement: try spots around each point, keep the first that hits no other label or point
-      const boxes = pts.map((p) => ({ x0: p.x - 6, x1: p.x + 6, y0: p.y - 6, y1: p.y + 6 }));
-      const hit = (b) => boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0)
-        || b.x0 < M.l || b.x1 > W - 2 || b.y0 < M.t - 4 || b.y1 > H - M.b;
-      pts.sort((a, b) => a.x - b.x).forEach((p) => {
-        const m = METHODS[p.k];
-        const w = m.label.length * 6.4, h = 13;
-        const spots = [];
-        for (const dy of [0, -13, 13, -26, 26, -39, 39]) for (const [dx, anc] of [[9, "start"], [-9, "end"], [0, "middle"]]) {
-          if (anc === "middle" && Math.abs(dy) < 13) continue;
-          spots.push([dx, dy, anc]);
+      svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("cost per 1K outputs (cheaper →)");
+      svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("passes as human");
+      const P = (m) => [x(usd(m)), y(pass(m, c.key))];
+      // frontier: start at the highest pass rate (everything more expensive is dominated), then the upper hull out to the cheapest point
+      const all = methods.map(P).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+      const best = all.reduce((acc, p) => (p[1] < acc[1] || (p[1] === acc[1] && p[0] > acc[0]) ? p : acc));
+      const hull = [];
+      for (const p of all.filter((p) => p[0] >= best[0])) {
+        while (hull.length >= 2) {
+          const [a, b] = hull.slice(-2);
+          if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) <= 0) hull.pop(); else break;
         }
-        const boxOf = (sp) => {
-          const x0 = sp[2] === "start" ? p.x + sp[0] : sp[2] === "end" ? p.x + sp[0] - w : p.x - w / 2;
-          return { x0, x1: x0 + w, y0: p.y + sp[1] - h / 2, y1: p.y + sp[1] + h / 2 };
-        };
-        const overlaps = (b) => boxes.filter((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0).length
-          + (b.x0 < M.l || b.x1 > W - 2 || b.y0 < M.t - 4 || b.y1 > H - M.b ? 99 : 0);
-        let chosen = spots[0], best = Infinity;
-        for (const sp of spots) {
-          const n = overlaps(boxOf(sp));
-          if (n < best) { best = n; chosen = sp; }
-          if (n === 0) break;
-        }
-        boxes.push(boxOf(chosen));
-        if (Math.abs(chosen[1]) > 13) {
-          const b = boxOf(chosen), ly = chosen[1] > 0 ? b.y0 : b.y1;
-          const lx = Math.max(b.x0 + 4, Math.min(b.x1 - 4, p.x));
-          svg.append("line").attr("x1", p.x).attr("y1", p.y + Math.sign(chosen[1]) * 5).attr("x2", lx).attr("y2", ly)
-            .attr("stroke", "#b5b4ae").attr("stroke-width", 0.8);
-        }
-        svg.append("text").attr("x", p.x + chosen[0]).attr("y", p.y + chosen[1]).attr("dy", "0.35em").attr("text-anchor", chosen[2])
-          .attr("font-size", 11.5).style("fill", "#45453f").text(m.label);
-      });
-      if (c.key === CLF[0].key && E.quest) {
-        const q = pts.find((p) => p.k === "quest");
-        handNote(svg, `QUEST is the most effective\nand the most expensive`, [q.x + 80, q.y - 58], [q.x + 3, q.y - 8], "middle", -0.2);
+        hull.push(p);
       }
-      pts.forEach((p) => {
-        const m = METHODS[p.k];
-        svg.append("circle").attr("cx", p.x).attr("cy", p.y).attr("r", 5).attr("fill", m.hollow ? "#fff" : m.color).attr("stroke", m.color).attr("stroke-width", 1.8)
-          .on("mousemove", (e) => showTip(`<div class="tip-head">${esc(m.label)}</div><div class="tip-row">cost per 1K<b>$${(1000 * E[p.k].usd_per_output).toFixed(2)}</b></div>${oneTime(p.k) ? `<div class="tip-row">plus one-time<b>$${oneTime(p.k).toFixed(2)}</b></div>` : ""}${CLF.map((cc) => `<div class="tip-row"><span class="tip-swatch" style="background:${cc.color}"></span>${cc.short}: passes as human<b>${pct(1 - E[p.k][cc.key].flagged)}</b></div>`).join("")}<div class="tip-row">quality (1–10)<b>${E[p.k].quality.toFixed(1)}</b></div>`, e))
-          .on("mouseleave", hideTip);
+      svg.append("path").attr("d", d3.line()(hull)).attr("fill", "none").attr("stroke", "#9a9993").attr("stroke-width", 1.2).attr("stroke-dasharray", "4 4");
+      const tip = (m, label) => (e) => showTip(`<div class="tip-head">${esc(label)}</div><div class="tip-row">cost per 1K<b>$${usd(m).toFixed(2)}</b></div>${CLF.map((cc) => `<div class="tip-row"><span class="tip-swatch" style="background:${cc.color}"></span>${cc.short}: passes as human<b>${pct(pass(m, cc.key))}</b></div>`).join("")}<div class="tip-row">quality (1–10)<b>${E[m].quality.toFixed(1)}</b></div>`, e);
+      series.forEach((sr) => {
+        const xy = sr.pts.map((p) => P(p.m));
+        svg.append("path").attr("d", d3.line()(xy)).attr("fill", "none").attr("stroke", sr.color).attr("stroke-width", 1.6).attr("stroke-opacity", 0.8);
+        sr.pts.forEach((p, i) => {
+          svg.append("circle").attr("cx", xy[i][0]).attr("cy", xy[i][1]).attr("r", 4.2).attr("fill", sr.color)
+            .on("mousemove", tip(p.m, `${sr.label}, ${p.k} ${sr.key === "quest" ? (p.k > 1 ? "rounds" : "round") : (p.k > 1 ? "items" : "item")}`)).on("mouseleave", hideTip);
+          svg.append("text").attr("x", xy[i][0] + (sr.key === "quest" ? 0 : -9)).attr("y", xy[i][1] + (sr.key === "quest" ? -8 : 4)).attr("text-anchor", sr.key === "quest" ? "middle" : "end").attr("font-size", 10).style("fill", sr.color).text(sr.tag(p.k));
+        });
       });
+      singles.forEach((m, i) => {
+        const [px, py] = P(m), sg = SINGLE[m];
+        svg.append("circle").attr("cx", px).attr("cy", py).attr("r", 4.5).attr("fill", sg.hollow ? "#fff" : sg.color).attr("stroke", sg.color).attr("stroke-width", 1.6)
+          .on("mousemove", tip(m, sg.label)).on("mouseleave", hideTip);
+      });
+      if (c.key === CLF[CLF.length - 1].key)
+        svgLegend(svg, [...series.map((sr) => ({ name: sr.key === "quest" ? "QUEST (rounds)" : "rubric edits (items)", color: sr.color })),
+          { name: "one-shot rewrite", color: "#77736d", hollow: true }, { name: "no intervention", color: "#77736d" }, { name: "frontier", color: "#9a9993", dash: true }], W - M.r - 150, M.t + 6);
+      if (c.key === CLF[0].key && E.quest_100) {
+        const [qx, qy] = P("quest_100");
+        handNote(svg, `100 rounds of QUEST get\n${pct(pass("quest_100", c.key))} of answers past OpenPangram,\nat ${Math.round(usd("quest_100") / usd("baseline"))}× the cost of one sample`, [qx + 95, qy - 46], [qx + 4, qy - 6], "middle", -0.2);
+      }
     });
   }
 
@@ -413,21 +400,6 @@
       <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
 
-  function fitTable() {
-    const fw = (c, k) => D.forward[c.key][k - 1];
-    const cell = (m) => `${m.r2.toFixed(2)} · ${pct(m.pair_acc)}`;
-    const other = (c) => CLF.find((o) => o.key !== c.key);
-    const rows = [
-      ["word count only", ...CLF.map((c) => cell(D.baselines[`${c.key}/word_count`]))],
-      ["best single feature", ...CLF.map((c) => cell(fw(c, 1)))],
-      ["best 3 features", ...CLF.map((c) => cell(fw(c, 3)))],
-      ["best 10 features", ...CLF.map((c) => cell(fw(c, 10)))],
-      [`all ${D.features.length} features`, ...CLF.map((c) => cell(D.models[`${c.key}/both`]))],
-      ["all but word length", ...CLF.map((c) => cell(D.models[`${c.key}/no_wordlen`]))],
-      ["<i>the other detector's score</i>", ...CLF.map((c) => `– · ${pct(D.reference[`${other(c).key}_predicts_${c.key}`])}`)],
-    ];
-    table("tbl-fit", ["Predictors", ...CLF.map((c) => `${c.short}<br>R² · pair acc.`)], rows, "fit-table");
-  }
 
   function examples() {
     const root = document.getElementById("examples");
@@ -520,7 +492,6 @@
   function init() {
     fill();
     featureEffects("fig-features", 10);
-    fitTable();
     forward("fig-forward");
     judge("fig-judge");
     wordLength("fig-wordlen");
