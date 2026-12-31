@@ -73,6 +73,40 @@ def evasion_examples(k=2):
     return [{"instruction": instr[row], **{m: by_row[row][m] for m in want}} for row in keys[:k]]
 
 
+def score_gaps(texts, scores, features, labels, boots=300):
+    # interpretable effect size: within-prompt score difference (points out of 100) between answers that have a feature and
+    # answers to the same prompt that don't; for continuous features, the top vs bottom third (after removing prompt means)
+    groups = np.array([t["prompt_id"] for t in texts])
+    prompts, gi = np.unique(groups, return_inverse=True)
+    names = [n for n, _ in surface.FEATURES]
+    S = np.array([surface.compute(t["text"]) for t in texts])
+    cols = {n: S[:, k] for k, n in enumerate(names)}
+    for f in features:
+        cols[f["id"]] = np.array([labels[t["id"]].get(f["id"], np.nan) for t in texts], dtype=float)
+    rng = np.random.default_rng(0)
+    draws = rng.integers(0, len(prompts), (boots, len(prompts)))
+    out = {}
+    for c in CLF:
+        y = np.array([scores[t["id"]][c] for t in texts]) * 100
+        y = y - (np.bincount(gi, y) / np.bincount(gi))[gi]
+        for fid, x in cols.items():
+            ok = ~np.isnan(x)
+            if np.nanstd(x) == 0:
+                continue
+            if set(np.unique(x[ok])) <= {0.0, 1.0}:
+                hi, lo = ok & (x == 1), ok & (x == 0)
+            else:
+                xd = x - (np.bincount(gi, x) / np.bincount(gi))[gi]
+                q1, q2 = np.quantile(xd, [1 / 3, 2 / 3])
+                hi, lo = xd >= q2, xd <= q1
+            sh, nh = np.bincount(gi, y * hi, len(prompts)), np.bincount(gi, hi.astype(float), len(prompts))
+            sl, nl = np.bincount(gi, y * lo, len(prompts)), np.bincount(gi, lo.astype(float), len(prompts))
+            gap = sh.sum() / max(nh.sum(), 1) - sl.sum() / max(nl.sum(), 1)
+            b = sh[draws].sum(1) / np.maximum(nh[draws].sum(1), 1) - sl[draws].sum(1) / np.maximum(nl[draws].sum(1), 1)
+            out.setdefault(fid, {})[c] = {"gap": float(gap), "lo": float(np.percentile(b, 2.5)), "hi": float(np.percentile(b, 97.5))}
+    return out
+
+
 def word_length_curve(texts, scores, bins=8):
     # within-prompt: subtract each prompt's mean word length and mean logit score, then bin by word length
     k = [n for n, _ in surface.FEATURES].index("word_len")
@@ -141,6 +175,9 @@ def main():
         feats.append({"id": name, "name": desc, "question": desc, "kind": "surface", **scaled(name)})
     for f in features:
         feats.append({"id": f["id"], "name": f["name"], "question": f["question"], "kind": f"llm-{f['round']}", **scaled(f["id"])})
+    gaps = score_gaps(texts, scores, features, labels)
+    for f in feats:
+        f["gap"] = gaps.get(f["id"], {c: {"gap": 0.0, "lo": 0.0, "hi": 0.0} for c in CLF})
     names = {f["id"]: f["name"] for f in feats}
     coef_corr = {f"{a}_{b}": float(np.corrcoef([f[a]["coef"] for f in feats], [f[b]["coef"] for f in feats])[0, 1])
                  for a, b in combinations(CLF, 2)}
