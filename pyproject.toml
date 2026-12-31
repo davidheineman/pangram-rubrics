@@ -1,0 +1,22 @@
+[project]
+name = "pangram-rubrics"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch>=2.6,<3",
+    "transformers>=4.51,<5",
+    "peft>=0.15",
+    "bitsandbytes>=0.45",
+    "accelerate>=1.0",
+    "safetensors",
+    "emoji>=2,<3",
+    "omegaconf>=2.3,<3",
+    "rich>=13",
+    "tqdm>=4.66",
+    "numpy>=1.26",
+    "scikit-learn>=1.5",
+    "matplotlib>=3.9,<4",
+]
+
+[tool.uv]
+package = false
