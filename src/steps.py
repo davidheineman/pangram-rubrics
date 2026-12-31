@@ -96,7 +96,7 @@ def dedupe(client, hyps, k, tag, exclude=None):
     for attempt in range(3):
         call = Call(tag, user(DEDUPE.format(n=len(hyps), k=k, items=items, exclude=note)), 32000, 0.3, "low", attempt)
         parsed = parse_json(client.map([call], tag)[0])
-        if isinstance(parsed, list) and len(parsed) >= min(k, 10):
+        if isinstance(parsed, list) and len(parsed) >= 3:
             break
     else:
         raise RuntimeError(f"{tag}: could not parse merged features")

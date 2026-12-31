@@ -40,45 +40,44 @@ class NormedLinear(torch.nn.Module):
         return self.linear(self.norm(x))
 
 
-class Scorers:
+class OpenPangram:
+    # pangram/editlens_Llama-3.2-3B, loaded as upstream does: 4-bit base model, LoRA adapter, normed score head
     def __init__(self):
-        from peft import PeftModel
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer, BitsAndBytesConfig
         from huggingface_hub import hf_hub_download
+        from peft import PeftModel
         from safetensors import safe_open
-
-        self.device = "cuda"
-        name, rev = ROBERTA
-        self.rtok = AutoTokenizer.from_pretrained(name, revision=rev)
-        self.rmodel = AutoModelForSequenceClassification.from_pretrained(
-            name, revision=rev, use_safetensors=True).eval().to(self.device)
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer, BitsAndBytesConfig
 
         adapter, base = LLAMA
         with safe_open(hf_hub_download(adapter, "adapter_model.safetensors"), framework="pt") as f:
             buckets = next(f.get_tensor(k).shape[0] for k in f.keys() if "score" in k and "linear.weight" in k)
-        self.ltok = AutoTokenizer.from_pretrained(base)
-        self.ltok.pad_token = self.ltok.eos_token
-        self.ltok.padding_side = "left"
-        quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                   bnb_4bit_compute_dtype=torch.bfloat16)
+        self.tok = AutoTokenizer.from_pretrained(base)
+        self.tok.pad_token = self.tok.eos_token
+        self.tok.padding_side = "left"
+        quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
         model = AutoModelForSequenceClassification.from_pretrained(
             base, num_labels=buckets, quantization_config=quant, device_map={"": 0}, torch_dtype=torch.bfloat16)
-        model.config.pad_token_id = self.ltok.pad_token_id
+        model.config.pad_token_id = self.tok.pad_token_id
         model.score = NormedLinear(model.config.hidden_size, buckets, device=next(model.parameters()).device,
                                    dtype=torch.bfloat16)
-        self.lmodel = PeftModel.from_pretrained(model, adapter).eval()
+        self.model = PeftModel.from_pretrained(model, adapter).eval()
 
     @torch.inference_mode()
-    def run(self, texts, batch=16):
+    def __call__(self, texts, batch=16):
         texts = [clean(t) for t in texts]
-        out = {"roberta": [], "llama": []}
+        out = []
         for i in range(0, len(texts), batch):
-            chunk = texts[i:i + batch]
-            x = self.rtok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=512).to(self.device)
-            out["roberta"] += summarize(self.rmodel(**x).logits.float().softmax(-1).cpu()).tolist()
-            x = self.ltok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=1024).to(self.device)
-            out["llama"] += summarize(self.lmodel(**x).logits.float().softmax(-1).cpu()).tolist()
+            x = self.tok(texts[i:i + batch], return_tensors="pt", padding=True, truncation=True, max_length=1024).to("cuda")
+            out += summarize(self.model(**x).logits.float().softmax(-1).cpu()).tolist()
         return out
+
+
+class Scorers:
+    def __init__(self):
+        self.llama = OpenPangram()
+
+    def run(self, texts):
+        return {"llama": self.llama(texts)}
 
 
 scorers = None
@@ -138,8 +137,7 @@ def main(name: str, root: Path):
                 print(f"[{time.strftime('%X')}] models loaded", flush=True)
             start = time.time()
             s = scorers.run([r["text"] for r in shard])
-            write_jsonl(out, [{"id": r["id"], "roberta": a, "llama": b}
-                              for r, a, b in zip(shard, s["roberta"], s["llama"])])
+            write_jsonl(out, [{"id": r["id"], "llama": b} for r, b in zip(shard, s["llama"])])
             print(f"[{time.strftime('%X')}] shard {k} done in {time.time() - start:.0f}s", flush=True)
         finally:
             claim.release()

@@ -162,7 +162,7 @@ def main(cfg):
             recipe_name="recipe_preference_dpo", session_name="pangram-rubrics-dpo", lora_rank=cfg.rank,
             num_epochs=cfg.epochs, learning_rate=cfg.learning_rate, lr_schedule="constant", dpo_beta=cfg.beta,
             eval_every=0, infrequent_eval_every=0, save_every=0, evaluator_builders=[], infrequent_evaluator_builders=[],
-            wandb_project="pangram-rubrics", wandb_name="dpo-v2",
+            wandb_project="pangram-rubrics", wandb_name=root.name + "-dpo",
         ))
         final = checkpoint_utils.get_last_checkpoint(run_dir, required_key="sampler_path")
     # one-time cost estimate: per epoch, a forward/backward pass ($0.75/M) and a reference forward pass ($0.15/M)

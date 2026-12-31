@@ -1,3 +1,4 @@
+import os
 import socket
 import sys
 import time
@@ -9,7 +10,7 @@ import torch
 from data import read_jsonl, write_jsonl
 from score import SHARD, Claim
 
-MODEL = "anagram-0.4b"
+MODEL = os.environ.get("ANAGRAM_MODEL", "anagram-0.8b")
 
 
 class Anagram:
@@ -44,7 +45,9 @@ def main(name: str, root: Path):
     out_dir.mkdir(exist_ok=True)
     claims.mkdir(exist_ok=True)
     shards = [rows[i:i + SHARD] for i in range(0, len(rows), SHARD)]
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if not torch.cuda.is_available():
+        sys.exit(f"no usable GPU on {socket.gethostname()}; exiting so a CPU fallback does not hold claims")
+    device = "cuda"
     print(f"[{time.strftime('%X')}] anagram {name}: {len(rows)} texts, {len(shards)} shards, "
           f"host={socket.gethostname()} device={device}", flush=True)
     model = None

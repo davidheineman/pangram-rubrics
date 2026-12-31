@@ -10,9 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import data  # noqa: E402
 import surface  # noqa: E402
 
-ROOT = Path("/nlp/scr/dhei/pangram-rubrics/data/v2")
+ROOT = Path("/nlp/scr/dhei/pangram-rubrics/data/v3")
 OUT = Path(__file__).resolve().parents[1] / "site" / "data" / "site-data.js"
-CLF = ("roberta", "llama", "anagram")
+CLF = ("llama", "anagram")
+TARGET = "llama"
 ROUNDS = ("r1", "r2", "r3")
 
 
@@ -46,30 +47,54 @@ def examples(texts, scores, labels, features, k=3):
             by_prompt.setdefault(t["prompt_id"], []).append(t)
     pairs = []
     for group in by_prompt.values():
-        group = sorted(group, key=lambda t: scores[t["id"]]["roberta"])
+        group = sorted(group, key=lambda t: scores[t["id"]][TARGET])
         lo, hi = group[0], group[-1]
-        if scores[hi["id"]]["roberta"] > 0.95 and scores[lo["id"]]["roberta"] < 0.2:
+        if scores[hi["id"]][TARGET] > 0.95 and scores[lo["id"]][TARGET] < 0.3:
             pairs.append((hi, lo))
     rng.shuffle(pairs)
     names = {f["id"]: f["name"] for f in features}
     return [{"instruction": hi["instruction"], "texts": [
-        {"text": t["text"], **{c: scores[t["id"]][c] for c in CLF},
-         "features": [names[f] for f, v in labels[t["id"]].items() if v == 1 and f in names]} for t in (hi, lo)]}
+        {"text": t["text"], **{c: scores[t["id"]][c] for c in CLF}} for t in (hi, lo)]}
         for hi, lo in pairs[:k]]
 
 
 def evasion_examples(k=2):
-    rows = data.read_jsonl(ROOT / "evasion.jsonl")
-    sc = data.scores(type("C", (), {"path": ROOT})(), "evasion")
+    rows = data.read_jsonl(ROOT / "evasion.jsonl") + data.read_jsonl(ROOT / "evasion_extra.jsonl")
+    C = type("C", (), {"path": ROOT})()
+    sc = {**data.scores(C, "evasion"), **data.scores(C, "evasion_extra")}
     by_row = {}
     for r in rows:
         if r["id"] in sc:
             by_row.setdefault(r["row"], {})[r["method"]] = {"text": r["text"], **{c: sc[r["id"]].get(c) for c in CLF}}
-    want = ("baseline", "rewrite_rubric_style", "rewrite_rubric_full")
+    want = ("baseline", "rewrite_rubric_small", "rewrite_edits_small")
     keys = [row for row, v in by_row.items() if set(want) <= v.keys()]
     random.Random(1).shuffle(keys)
     instr = {r["row"]: r["instruction"] for r in rows}
     return [{"instruction": instr[row], **{m: by_row[row][m] for m in want}} for row in keys[:k]]
+
+
+def word_length_curve(texts, scores, bins=8):
+    # within-prompt: subtract each prompt's mean word length and mean logit score, then bin by word length
+    k = [n for n, _ in surface.FEATURES].index("word_len")
+    groups = np.array([t["prompt_id"] for t in texts])
+    wl = np.array([surface.compute(t["text"])[k] for t in texts])
+    out = {}
+    for g in np.unique(groups):
+        wl[groups == g] -= wl[groups == g].mean()
+    edges = np.quantile(wl, np.linspace(0, 1, bins + 1))
+    which = np.clip(np.searchsorted(edges, wl, side="right") - 1, 0, bins - 1)
+    for c in CLF:
+        y = logit([scores[t["id"]][c] for t in texts])
+        for g in np.unique(groups):
+            y[groups == g] -= y[groups == g].mean()
+        pts = []
+        for b in range(bins):
+            m = which == b
+            se = y[m].std() / np.sqrt(m.sum())
+            pts.append({"x": float(wl[m].mean()), "y": float(y[m].mean()), "lo": float(y[m].mean() - 1.96 * se),
+                        "hi": float(y[m].mean() + 1.96 * se), "n": int(m.sum())})
+        out[c] = pts
+    return out
 
 
 def main():
@@ -136,6 +161,7 @@ def main():
                     "prompts": rewrite["prompts"]},
         "dpo": dpo, "examples": examples(texts, scores, labels, features),
         "evasion_examples": evasion_examples() if (ROOT / "evasion.jsonl").exists() else [],
+        "word_length": word_length_curve(texts, scores),
         "n_hypotheses": {r: len(load(f"hypotheses_{r}.json")) for r in ROUNDS},
         "n_features": {r: len(load(f"features_{r}.json")) for r in ROUNDS},
     }

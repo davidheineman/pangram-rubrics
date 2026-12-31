@@ -9,7 +9,7 @@ from sklearn.linear_model import Ridge
 import data
 import steps
 import surface
-from analysis import (CLASSIFIERS, demean, describe, design, fit, load_json, logit, pair_acc, residual_batches, save,
+from analysis import (CLASSIFIERS, TARGET, demean, describe, design, fit, load_json, logit, pair_acc, residual_batches, save,
                       say, wait_for_scores, within_pairs)
 from config import load
 from generate import SYSTEM, Inkling, user_prompt
@@ -62,7 +62,7 @@ def build_texts(cfg):
         texts = [(r["text"], r["result"]["score"]) for r in scored]
         for j, (text, score) in enumerate(data.spread(texts, cfg.texts_per_prompt)):
             rows.append({"id": f"p{prompt['row']}-t{j}", "prompt_id": prompt["row"], "instruction": instruction_of(prompt),
-                         "split": "train" if prompt["split"] == "train" else "test", "text": text, "roberta_orig": score})
+                         "split": "train" if prompt["split"] == "train" else "test", "text": text, "search_score": score})
     data.write_jsonl(out, rows)
     data.write_jsonl(cfg.path / "evasion_base.jsonl", base)
     say(f"{len(rows)} texts from {len({r['prompt_id'] for r in rows})} prompts; {len(base)} eval prompts")
@@ -184,14 +184,13 @@ def judge_ablations(client, cfg, texts, scores, features, result):
     for t in texts:
         for c in CLASSIFIERS:
             t[c] = scores[t["id"]][c]
-    pairs = within_pairs(texts, "roberta", cfg.judge_gap, "test")
+    pairs = within_pairs(texts, TARGET, cfg.judge_gap, "test")
     random.Random(cfg.seed).shuffle(pairs)
     pairs = pairs[:1000]
     conditions = {"no_rubric": ("", [])}
     for k in (1, 3, 6, 12, 24):
-        conditions[f"roberta_top{k}"] = rubric_text(result, features, "roberta", k)
-    conditions["roberta_top12_no_wordlen"] = rubric_text(result, features, "roberta", 12, exclude=("word_len",))
-    conditions["llama_top12"] = rubric_text(result, features, "llama", 12)
+        conditions[f"top{k}"] = rubric_text(result, features, TARGET, k)
+    conditions["top12_no_wordlen"] = rubric_text(result, features, TARGET, 12, exclude=("word_len",))
     conditions["anagram_top12"] = rubric_text(result, features, "anagram", 12)
     out = {"pairs": len(pairs), "conditions": {}}
     for name, (block, top) in conditions.items():
@@ -290,15 +289,11 @@ Answer:
 
 
 def rewrite_prompts(table, confirmed, features):
-    # the rubric comes from features that are causal (add and remove move the score oppositely) for at least two detectors
+    # the rubric is every feature that is causal for the target detector (adding and removing it move the score oppositely)
     fmap = {f["id"]: f for f in features}
-    votes = {}
-    for c in CLASSIFIERS:
-        for i in confirmed[c]:
-            votes[i] = votes.get(i, 0) + 1
-    chosen = [i for i, v in votes.items() if v >= 2 and i in fmap]
-    ai = [fmap[i]["question"] for i in chosen if table[i + "/add"]["roberta"]["mean"] > 0]
-    human = [fmap[i]["question"] for i in chosen if table[i + "/add"]["roberta"]["mean"] < 0]
+    chosen = [i for i in confirmed[TARGET] if i in fmap]
+    ai = [fmap[i]["question"] for i in chosen if table[i + "/add"][TARGET]["mean"] > 0]
+    human = [fmap[i]["question"] for i in chosen if table[i + "/add"][TARGET]["mean"] < 0]
     avoid = "\n".join(f"- Avoid this: {q}" for q in ai)
     include = "\n".join(f"- Do this: {q}" for q in human)
     return {
@@ -399,14 +394,21 @@ def evasion(client, cfg, base, rewrite_rows):
         extra = data.read_jsonl(dpo_path)
         escores.update(wait_for_scores(cfg, "evasion_dpo", len(extra)))
         rows += extra
+    extra_path = cfg.path / "evasion_extra.jsonl"  # Inkling 2 Small rubric rewrites (src/rewrite_small.py)
+    if extra_path.exists():
+        extra = data.read_jsonl(extra_path)
+        if not list((cfg.path / "scores-evasion_extra").glob("*.jsonl")):
+            subprocess.run(["bash", f"{SC}/submit_all.sh", "evasion_extra", str(cfg.path)], check=False)
+        escores.update(wait_for_scores(cfg, "evasion_extra", len(extra)))
+        rows += extra
     dpo_meta = load_json(cfg.path / "dpo" / "final.json") if (cfg.path / "dpo" / "final.json").exists() else None
     summary = {}
     for m in sorted({r["method"] for r in rows}):
         g = [r for r in rows if r["method"] == m and r["id"] in escores]
-        entry = {"n": len(g), "usd_per_output": float(np.mean([cost(r["usage"]) for r in g])),
+        entry = {"n": len(g), "usd_per_output": float(np.mean([cost(r["usage"]) + r.get("extra_usd", 0.0) for r in g])),
                  "quality": float(np.mean([r["quality"] for r in g if r["quality"] is not None])),
                  "artifacts": float(np.mean([bool(r["artifacts"]) for r in g]))}
-        for c, key in (("roberta", "roberta"), ("llama", "llama"), ("anagram", "anagram_share")):
+        for c, key in (("llama", "llama"), ("anagram", "anagram_share")):
             s = np.array([escores[r["id"]][key] for r in g if escores[r["id"]].get(key) is not None])
             entry[c] = {"flagged": float((s > 0.5).mean()), "mean": float(s.mean())}
         if m in ("dpo", "dpo_raw") and dpo_meta:
@@ -430,7 +432,7 @@ def main():
     texts = [t for t in texts if all(scores[t["id"]].get(c) is not None for c in CLASSIFIERS)]
 
     # three proposal rounds: RoBERTa high-gap pairs, pairs the round-1 regression gets wrong, Anagram high-gap pairs
-    f1 = feature_round(client, cfg, "r1", high_gap_batches(cfg, texts, scores, "roberta", cfg.propose_gap, cfg.seed), cfg.max_features, [])
+    f1 = feature_round(client, cfg, "r1", high_gap_batches(cfg, texts, scores, TARGET, cfg.propose_gap, cfg.seed), cfg.max_features, [])
     labels = labels_for(client, cfg, texts, f1, "r1")
     fit1 = fit(texts, scores, f1, labels)
     save(cfg.path / "fit_r1.json", fit1)

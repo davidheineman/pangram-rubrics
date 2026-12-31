@@ -15,7 +15,8 @@ from config import load
 from tinker_client import Client
 
 console = Console()
-CLASSIFIERS = ("roberta", "llama", "anagram")
+CLASSIFIERS = ("llama", "anagram")  # OpenPangram (EditLens Llama-3B) and Anagram-0.8B
+TARGET = "llama"  # the detector the QUEST search and DPO optimize against
 
 
 def say(msg):
@@ -162,7 +163,7 @@ def residual_batches(cfg, texts, scores, features, labels):
     sd = x.std(axis=0)
     sd[sd == 0] = 1
     x /= sd
-    raw = np.array([scores[t["id"]]["roberta"] for t in texts])
+    raw = np.array([scores[t["id"]][TARGET] for t in texts])
     y = demean(logit(raw), groups)
     train = np.array([t["split"] == "train" for t in texts])
     pred = RidgeCV(alphas=np.logspace(-2, 4, 25)).fit(x[train], y[train]).predict(x)

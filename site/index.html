@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>What do AI-text detectors look for?</title>
-  <meta name="description" content="Extracting natural-language rubrics from three AI-text detectors (OpenPangram RoBERTa, OpenPangram Llama-3B, Anagram-0.4B), testing them causally, and using them to rewrite text past the detectors.">
+  <meta name="description" content="Extracting natural-language rubrics from two AI-text detectors (OpenPangram and Anagram), testing them causally, and using them to rewrite text past the detectors.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,200..900;1,8..60,200..900&display=swap">
@@ -31,8 +31,8 @@
 
     <figure class="lead-figure">
       <div id="fig-features"></div>
-      <p class="figure-label">Figure 1. The text features that best predict three AI-text detectors on Inkling 2 Mini responses.</p>
-      <figcaption class="cnote">[Each row is one feature. Brown labels are <b>programmatic</b> (computed in code); black labels are <b>LLM-judged</b> (a yes/no question answered by Inkling 2 Small). Dots are ridge-regression coefficients on each detector's logit score, with prompt fixed effects, in standard deviations of that detector's within-prompt score per standard deviation of the feature. Bars are 95% bootstrap intervals over prompts. The 10 most AI-like and 10 most human-like features (by the average over detectors) are shown; click the bracket to see all of them. Hover a row for the exact question. –Claude]</figcaption>
+      <p class="figure-label">Figure 1. The text features that best predict two AI-text detectors on Inkling 2 Mini answers.</p>
+      <figcaption class="cnote">[Brown labels are <b>programmatic</b> features (computed in code); black labels are <b>LLM-judged</b> (a yes/no question answered by Inkling 2 Small). Each dot is a ridge-regression coefficient on the detector's logit score, with prompt fixed effects, in standard deviations of that detector's score per standard deviation of the feature. Bars are 95% bootstrap intervals over prompts. Shown are the 10 most AI-like and 10 most human-like features; click the bracket for all of them, and hover a row for the exact question. –Claude]</figcaption>
     </figure>
 
     <div class="blog-content">
@@ -49,134 +49,112 @@
       <h2 id="setup">Setup</h2>
       <div class="paragraph-with-sidenote">
         <aside class="sidenote">
-          <p id="sidenote-1" class="cnote"><span class="sn-num">1</span>[An earlier version of this setup produced broken text: leaked drafting notes ("Need final only paragraph. 172 words."), answers cut off at a 250-token cap, and spaces before punctuation from joining strings. The detectors scored these as human, so the search found them. The cause was a format mismatch. Inkling's chat template defaults to "Thinking effort level: 0.9", and the generator then gave the model an empty thinking span. Generation now uses effort 0 in the renderer's own format, joins continuations at the token level, and only keeps answers that finish on their own. Samples that still contain a drafting note (about 2%) are resampled. About 5% of the kept answers end with an offer of more help or a note on their own length. That is ordinary assistant behavior at this setting, and it turns out to matter. –Claude]</p>
+          <p id="sidenote-1" class="cnote"><span class="sn-num">1</span>[OpenPangram is <a href="https://huggingface.co/pangram/editlens_Llama-3.2-3B">pangram/editlens_Llama-3.2-3B</a> (EditLens, Thai et al. 2025), run in 4-bit as in its reference code. Anagram is <a href="https://anagram.cal-data-audit.org/">Anagram-0.8B</a>, fine-tuned from Qwen3.5-0.8B. It labels each clause human, AI-assisted or AI-generated. For regression I use its mean token-level P(AI-generated) + ½ P(AI-assisted), which tracks its official <code>ai_share</code>. –Claude]</p>
         </aside>
-        <p class="cnote">[<b>Text.</b> Inkling 2 Mini answers <span data-fill="n_prompts"></span> Alpaca prompts in one paragraph of about 170 words.<sup><a href="#sidenote-1">1</a></sup> For each prompt I run a QUEST-style search against RoBERTa: resample the end of the best answer so far, and keep the new one if it scores lower. That gives 50 scored answers per training prompt and 100 per held-out prompt, from very AI-like to fairly human-like. For each prompt I keep 10 answers whose RoBERTa scores spread evenly over that prompt's range: <span data-fill="n_texts"></span> texts. <span data-fill="n_test_prompts"></span> prompts are held out for every evaluation below. –Claude]</p>
+        <p class="cnote">[<b>Detectors.</b> OpenPangram and Anagram, both run locally.<sup><a href="#sidenote-1">1</a></sup> Each scores a text from 0 (human) to 1 (AI). –Claude]</p>
       </div>
       <div class="paragraph-with-sidenote">
         <aside class="sidenote">
-          <p id="sidenote-2" class="cnote"><span class="sn-num">2</span>[Anagram labels clauses rather than documents. Its official <code>ai_share</code> counts characters in the decoded labels, which is coarse on a 170-word paragraph. For regression I use the mean token-level P(AI-generated) + ½ P(AI-assisted) from the same decoder, which correlates 0.94 with <code>ai_share</code>. –Claude]</p>
+          <p id="sidenote-2" class="cnote"><span class="sn-num">2</span>[A first version of this setup produced broken text, which the detectors scored as human: leaked drafting notes ("Need final only paragraph. 172 words."), answers cut off mid-sentence, and stray spaces before punctuation. The cause was that Inkling's chat template defaults to a high thinking effort, while the generator gave the model no room to think. Generation now uses thinking effort 0 in the format the model was trained on. It also joins continuations at the token level and keeps only answers that finish on their own. –Claude]</p>
         </aside>
-        <p class="cnote">[<b>Detectors.</b> All three run locally on Stanford GPUs. Each gives a score from 0 (human) to 1 (AI). –Claude]</p>
+        <p class="cnote">[<b>Text.</b> Inkling 2 Mini answers <span data-fill="n_prompts"></span> Alpaca prompts in one paragraph of about 170 words.<sup><a href="#sidenote-2">2</a></sup> To get answers that span the detector's range, I run a QUEST-style search against OpenPangram for each prompt: resample the end of the best answer so far, and keep the new one if it scores lower. From each prompt's search I keep 10 answers spread across its score range, <span data-fill="n_texts"></span> texts in all. <span data-fill="n_test_prompts"></span> prompts are held out for every evaluation below. –Claude]</p>
       </div>
-      <ul class="cnote">
-        <li>[<b>OpenPangram RoBERTa-large</b> (EditLens). The search optimizes against this one.</li>
-        <li><b>OpenPangram Llama-3.2-3B</b> (EditLens).</li>
-        <li><b>Anagram-0.4B</b> from Berkeley, an Ettin-400M encoder that labels each clause human, AI-assisted or AI-generated.<sup><a href="#sidenote-2">2</a></sup> –Claude]</li>
-      </ul>
-      <p class="cnote">[<b>Pipeline.</b> Every LLM call below uses Inkling 2 Small on Tinker. –Claude]</p>
+      <p class="cnote">[<b>Pipeline.</b> All LLM calls use Inkling 2 Small on Tinker. –Claude]</p>
       <ol class="cnote">
-        <li>[<b>Propose.</b> Show Inkling batches of 8 same-prompt pairs where one text scores much higher than the other, and ask for 10 checkable yes/no properties that separate the two sides. There are three rounds: pairs ranked by RoBERTa, pairs the round-1 regression gets wrong, and pairs ranked by Anagram. Each round's hypotheses are merged into a deduplicated feature list.</li>
-        <li><b>Label.</b> Answer every feature question for every text. Add 23 programmatic features: word and sentence length, punctuation rates, pronouns, hedges, stock "AI words", and so on.</li>
-        <li><b>Regress.</b> Fit a ridge regression of each detector's logit score on the features, after subtracting each prompt's mean.</li>
-        <li><b>Rubric.</b> Turn the top features into a written rubric and check whether it helps an LLM judge predict the detector.</li>
-        <li><b>Causal edits.</b> Have Inkling minimally add or remove one feature and rescore. –Claude]</li>
+        <li>[<b>Propose.</b> Show Inkling batches of same-prompt pairs where one answer scores much higher, and ask for checkable yes/no properties that separate the two sides. There are three rounds: pairs ranked by OpenPangram, pairs the first regression gets wrong, and pairs ranked by Anagram.</li>
+        <li><b>Label.</b> Answer every question for every text, and add 23 programmatic features (word and sentence length, punctuation, pronouns, stock "AI words" and so on).</li>
+        <li><b>Regress.</b> Fit a ridge regression of each detector's logit score on the features, within prompts.</li>
+        <li><b>Rubric.</b> Write the top features as a rubric, and check that it helps an LLM judge predict the detector.</li>
+        <li><b>Intervene.</b> Have Inkling add or remove one feature at a time and rescore, then rewrite whole answers to follow the rubric. –Claude]</li>
       </ol>
 
       <h3 id="regression">Regression performance</h3>
-      <p class="cnote">[Table 1 gives the baselines. Word count alone is at chance for every detector, so this isn't about length. For RoBERTa, the single best feature (mean word length) orders 60% of held-out pairs correctly, the best 3 get 66%, the best 10 get 70%, and all 88 get 72%. That is as good as using another detector: Llama-3B's score orders RoBERTa's pairs correctly 71% of the time. Llama-3B is predicted about as well (75%). Anagram is the exception: the features reach 68%, and R² stays under 0.1. –Claude]</p>
+      <p class="cnote">[For OpenPangram, the features order 74% of held-out same-prompt pairs correctly and explain a quarter of the within-prompt variation (Table 1). Word count alone is at chance. Most of the accuracy comes from a few features: mean word length alone gets 65%, the best 3 get 70%, the best 10 get 73% (Figure 2). Anagram is much harder to explain. The features reach 67% (R² 0.06), and OpenPangram's own score predicts Anagram better (71%) than the features do. –Claude]</p>
       <div class="table-wrap" id="tbl-fit"></div>
-      <p class="cnote small">[Table 1. How well each set of predictors explains each detector on held-out prompts. <b>R²</b> is the share of the variation in the detector's logit score between answers to the same prompt that the predictors explain. <b>Pair accuracy</b> takes two answers to the same prompt and asks whether the predictions order them the same way the detector does; 50% is chance. The last row predicts each detector with whichever other detector's score does best. –Claude]</p>
+      <p class="cnote small">[Table 1. Predicting each detector on held-out prompts. <b>R²</b> is the share of variation in the detector's logit score between answers to the same prompt that the predictors explain. <b>Pair accuracy</b>: for two answers to the same prompt, how often the predictors order them the way the detector does (50% is chance). The last row uses the other detector's score as the predictor. –Claude]</p>
       <figure class="figure">
         <div id="fig-forward"></div>
-        <p class="figure-label">Figure 2. Pairwise accuracy as features are added one at a time.</p>
-        <figcaption class="cnote">[Greedy forward selection on training prompts, scored on held-out prompts. The dashed line is the model with every feature. Hover a point to see which feature was added. –Claude]</figcaption>
+        <p class="figure-label">Figure 2. Pair accuracy as features are added one at a time.</p>
+        <figcaption class="cnote">[Greedy forward selection on training prompts, scored on held-out prompts. Dashed lines are the models with every feature. Hover a point to see which feature was added. –Claude]</figcaption>
       </figure>
 
       <h3 id="rubric">Refining the rubric</h3>
-      <p class="cnote">[Argo's test of a rubric is whether a judge given the rubric can predict the model it describes. With no rubric, Inkling 2 Small agrees with RoBERTa on 53% of held-out pairs, about chance. Adding the top features as a written rubric (Figure 3): –Claude]</p>
+      <p class="cnote">[Argo checks a rubric by asking whether a judge given the rubric can predict the model it describes (Figure 3). Without a rubric, Inkling 2 Small already agrees with OpenPangram on 69% of held-out pairs: its own sense of what reads as AI is close to OpenPangram's. –Claude]</p>
       <ul class="cnote">
-        <li>[<b>Most of the gain comes from a few features:</b> 63% with 1, 71% with 3, 74% with 12, 75% with 24.</li>
-        <li><b>Word length isn't needed.</b> The 12-feature rubric without it scores the same (75%).</li>
-        <li><b>The rubric fit to Llama-3B predicts RoBERTa slightly better</b> than RoBERTa's own (76%).</li>
-        <li><b>Nothing gets past 59% on Anagram</b>, including the rubric fit to Anagram. –Claude]</li>
+        <li>[<b>A full rubric helps:</b> 81% with 12 or 24 features.</li>
+        <li><b>A short rubric hurts</b> (60–64% with 1–3 features). The judge leans on the few cues it is given and drops its own judgment.</li>
+        <li><b>Word length isn't needed.</b> The 12-feature rubric without it scores the same (81%).</li>
+        <li><b>Anagram barely moves:</b> 54% with no rubric, at most 63% with one. –Claude]</li>
       </ul>
-      <figure class="figure is-wide">
+      <figure class="figure">
         <div id="fig-judge"></div>
-        <p class="figure-label">Figure 3. How often an LLM judge picks the same text as each detector, by rubric.</p>
-        <figcaption class="cnote">[Inkling 2 Small sees two held-out answers to the same prompt and guesses which one the detector scored as more AI-like. The pairs are the same for every rubric. Bars are 95% bootstrap intervals. –Claude]</figcaption>
+        <p class="figure-label">Figure 3. How often an LLM judge picks the same answer as each detector, by rubric.</p>
+        <figcaption class="cnote">[Inkling 2 Small sees two held-out answers to the same prompt and guesses which one the detector scored as more AI-like. Rubrics are built from the OpenPangram regression unless noted. Bars are 95% bootstrap intervals. –Claude]</figcaption>
       </figure>
-      <p class="cnote">[The 12-feature RoBERTa rubric, as the judge sees it: –Claude]</p>
+      <p class="cnote">[The 12-feature rubric, as the judge sees it: –Claude]</p>
       <pre class="rubric-box" id="judge-rubric"></pre>
 
       <h2 id="features">What do the detectors respond to?</h2>
-      <p class="cnote">[Figure 1 shows correlations. The causal edits (Figure 4) test them: Inkling minimally adds or removes one feature, a relabel checks the edit worked, and the text is rescored. A feature counts as causal for a detector when adding it and removing it move the score in opposite directions, both outside the 95% interval for control edits. Of 16 LLM-judged features tested, 10 are causal for RoBERTa, 4 for Llama-3B and 3 for Anagram. ▲ means adding the feature raises the detector's score (more AI-like); ▼ means it lowers it. –Claude]</p>
-      <div class="table-wrap" id="tbl-causal"></div>
+      <p class="cnote">[Figure 1 ranks features by correlation. To test causation, Inkling 2 Small edits training-prompt answers to add or remove one feature, a relabel checks the edit worked, and both detectors rescore the result (Figure 4). A feature counts as causal when adding it and removing it move the score in opposite directions, both outside the interval for control edits. Of the 16 LLM-judged features tested, 6 are causal for OpenPangram and 2 for Anagram. –Claude]</p>
       <ul class="cnote">
-        <li>[<b>Two features are causal in the same direction for all three detectors</b>, and both are about the ending. A broad closing takeaway that restates why the topic matters raises every score. A concrete final line (an outcome, a rule, a plain bottom line) lowers every score.</li>
-        <li><b>RoBERTa responds most to signs of an assistant.</b> Appending an offer ("if you want, I can…") drops it by 0.32, and a note about the answer's own format by 0.27. Llama-3B moves a tenth as much, and Anagram moves the other way on the offer.</li>
-        <li><b>Broadening to wider stakes</b> raises RoBERTa and Llama-3B. –Claude]</li>
+        <li>[<b>Both detectors:</b> a broad closing takeaway, an ending that widens to why the topic matters, raises the score. Visible rough edges, such as a typo or a clumsy clause, lower it.</li>
+        <li><b>OpenPangram also</b> rises with explicit significance framing and polished, slip-free prose. It falls when the answer asserts a shaky specific claim, or ends on a practical caveat instead of a lesson.</li>
+        <li><b>Many edits lower the score whether they add or remove a feature</b> (adding jargon, narrowing to one mechanism). Rewriting a passage at all makes it read as less AI-like, so these don't count as causal. –Claude]</li>
       </ul>
-
-      <h3 id="word-length">Is it just word length?</h3>
-      <p class="cnote">[Mean word length (characters per word) is the largest coefficient for RoBERTa (+0.22 s.d.), half that for Llama-3B and small for Anagram. It isn't text length: every answer is 130–210 words, and word count alone is at chance. Three checks say it is a proxy rather than a lever: –Claude]</p>
-      <ul class="cnote">
-        <li>[Dropping it lowers RoBERTa's R² from 0.30 to 0.25, and most of its weight moves to correlated features.</li>
-        <li>A judge rubric without it does as well (75%).</li>
-        <li><b>Editing it lowers the score in both directions.</b> Swapping in longer synonyms (+0.42 characters per word) lowers RoBERTa by 0.05; swapping in shorter ones (−0.15) lowers it by 0.03. The other two detectors behave the same way, and control edits move none of them.</li>
-      </ul>
-      <p class="cnote">[A likely reading: the detectors respond to departures from the generator's own word choices, and in Inkling 2 Mini's answers those choices run long. The coefficient reflects how this sample varies, not a word-length rule inside the detector. –Claude]</p>
-
-      <h2 id="evasion">Can a rubric fool the detectors?</h2>
-      <p class="cnote">[If a rubric describes what a detector responds to, rewriting an answer to follow it should get past the detector. Table 2 compares this with the two methods from adversarial-pangram. All three target RoBERTa. –Claude]</p>
-      <ul class="cnote">
-        <li>[<b>Repeated sampling (QUEST).</b> 100 rounds of resampling an answer's ending and keeping it if RoBERTa scores it lower.</li>
-        <li><b>DPO.</b> Train Inkling 2 Mini on 685 pairs from the training prompts' searches: the lowest-scoring answer against the first sample.</li>
-        <li><b>Rubric rewrite.</b> One extra call: Inkling 2 Mini rewrites its own first answer following the causal rubric (Appendix C). The rubric has the 4 features that are causal for at least two detectors. As controls, a plain "make it read as human" rewrite, and a rewrite that only lists the AI-side features to avoid. –Claude]</li>
-      </ul>
-      <div class="table-wrap" id="tbl-evasion"></div>
-      <p class="cnote small">[Table 2. Each method produces one answer for each of the <span data-fill="n_eval"></span> held-out prompts. <b>Flagged</b> is the share of answers a detector scores above 0.5 (for Anagram, an official <code>ai_share</code> above 0.5). <b>Cost</b> counts every Tinker token, including discarded samples, at Inkling 2 Mini prices ($0.15 per million prefill tokens, $0.50 per million sampled). QUEST also needs one RoBERTa call per candidate, a few GPU-seconds per answer, which isn't counted. DPO also costs a fixed $3.78: $2.58 of search data on the training prompts and $1.20 of training. Its filtered row resamples until an answer passes the same filter as every other method (up to six tries); the unfiltered row takes the first finished sample. <b>Quality</b> is a 1–10 rating from Inkling 2 Small. –Claude]</p>
-      <ul class="cnote">
-        <li>[<b>The rubric rewrite is cheap but weak.</b> The full rubric lowers RoBERTa's flag rate from 94% to 79% for $0.42 per thousand answers, with little loss in quality. The plain rewrite and the avoid-only rubric do nothing. The part that works is adding a concrete closing line and an appended offer, the human-side features.</li>
-        <li><b>QUEST is stronger and 30× more expensive:</b> 50% flagged, for $12 per thousand answers.</li>
-        <li><b>DPO gets furthest, by learning the rubric's trick.</b> 71% of its raw samples end with an offer or a note on their own length ("Need a shorter version? I can trim it."), the feature that moves RoBERTa most. With those filtered out, only 130 of 200 prompts give a valid sample in six tries. Its quality drops from 7.6 to 6.4–6.7.</li>
-        <li><b>Nothing transfers.</b> Every method moves RoBERTa, the detector it targets, and leaves Llama-3B and Anagram flagging 88–99% of answers. –Claude]</li>
-      </ul>
-
-      <h3 id="causal">Causal edits</h3>
-      <p class="cnote">[The rubric used for rewriting comes from these edits. Inkling 2 Small made 3,600 edits to training-prompt answers: 100 that add and 100 that remove each of 16 features, 200 word-length swaps and 200 controls. A relabel confirmed 62–100% of them, depending on the feature, and only confirmed edits count. Some features lower the score whether they're added or removed. Those edits are larger than the controls, and larger rewrites read as more human, which is why causal requires opposite directions. –Claude]</p>
       <figure class="figure is-wide">
         <div id="fig-causal"></div>
-        <p class="figure-label">Figure 4. Change in detector score when Inkling adds or removes a feature.</p>
-        <figcaption class="cnote">[Each point averages up to 100 verified edits of training-prompt answers. Bars are 95% bootstrap intervals; the gray band is the 95% interval for control edits that reword a few words. For word length, "add" means longer synonyms and "remove" means shorter ones. Use the tabs to switch detector. –Claude]</figcaption>
+        <p class="figure-label">Figure 4. Change in detector score when Inkling adds or removes one feature.</p>
+        <figcaption class="cnote">[Up to 100 verified edits of training-prompt answers per point. Bars are 95% bootstrap intervals; the gray band is the 95% interval for control edits that only reword a few words. Tabs switch detector. –Claude]</figcaption>
       </figure>
 
+      <h3 id="word-length">Is it just word length?</h3>
+      <p class="cnote">[Mean word length (characters per word) is OpenPangram's largest coefficient, and within a prompt, answers with longer words score clearly higher (Figure 5, left). It isn't text length: every answer is 130–210 words, and word count alone predicts nothing. But changing it doesn't raise the score. Swapping in longer synonyms (+0.40 characters per word) <i>lowers</i> OpenPangram by 0.03 and Anagram by 0.09, and swapping in shorter ones lowers both by 0.03 (Figure 5, right). A judge rubric without word length works as well as one with it. So word length tracks something about how Inkling 2 Mini writes when it reads as AI. It is not a lever on the detector, and any swap away from the model's own word choices reads as less AI. –Claude]</p>
+      <figure class="figure is-wide">
+        <div id="fig-wordlen"></div>
+        <p class="figure-label">Figure 5. Word length predicts the score, but changing it doesn't raise it.</p>
+        <figcaption class="cnote">[Left: answers binned by mean word length relative to their prompt's average, with 95% intervals. Right: the change in score when Inkling swaps words for longer or shorter synonyms (100 edits each), compared with control edits. –Claude]</figcaption>
+      </figure>
+
+      <h2 id="evasion">Can a rubric fool the detectors?</h2>
+      <p class="cnote">[If a rubric describes what a detector responds to, rewriting an answer to follow it should get past the detector. Figure 6 compares that with the two methods from adversarial-pangram, all aimed at OpenPangram. –Claude]</p>
+      <ul class="cnote">
+        <li>[<b>QUEST:</b> 100 rounds of resampling the answer's ending, keeping it whenever OpenPangram scores lower.</li>
+        <li><b>DPO:</b> Inkling 2 Mini trained on 423 pairs from the training prompts' searches, the lowest-scoring answer against the first sample.</li>
+        <li><b>Rubric rewrites:</b> the 6 features that are causal for OpenPangram, written as a rubric (Appendix A). A plain "make it read as human" rewrite is the control. –Claude]</li>
+      </ul>
+      <figure class="figure is-wide">
+        <div id="fig-evasion"></div>
+        <p class="figure-label">Figure 6. Cost against detection for each way of rewriting Inkling 2 Mini's answers.</p>
+        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Flagged</b> is the share of answers a detector scores above 0.5 (for Anagram, an official <code>ai_share</code> above 0.5). <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
+      </figure>
+      <ul class="cnote">
+        <li>[<b>OpenPangram is hard to fool.</b> Nothing gets its flag rate below 82%, down from 98%. QUEST gets there for $13 per thousand answers. DPO reaches 89% for $0.20 per thousand plus $3.43 once, with better quality than the original answers.</li>
+        <li><b>A rubric only helps if the rewriter follows it.</b> Inkling 2 Mini rewriting its own answer ignores the rubric: the sweeping endings stay, and typos actually go down. It doesn't move either detector (98–99% flagged). Inkling 2 Small follows it, and gets OpenPangram to 89–91% for $2–5 per thousand, but quality drops from 7.6 to 5.5. The rubric asks for typos and shaky claims, and the output has them.</li>
+        <li><b>Little transfers.</b> QUEST and the Small rewrite move OpenPangram, the detector they target, and leave Anagram flagging 92–98%. DPO and the edit chain move both by about the same amount. –Claude]</li>
+      </ul>
+
       <h2 id="cost">Cost</h2>
-      <p class="cnote">[Inkling 2 Small (proposing, labeling, judging, editing, rating): <b><span data-fill="cost.small_total" data-fmt="usd"></span></b> over <span data-fill="cost.small_calls"></span> calls. Inkling 2 Mini (the QUEST searches): <span data-fill="cost.quest_mini.train" data-fmt="usd"></span> on training prompts and <span data-fill="cost.quest_mini.eval" data-fmt="usd"></span> on held-out prompts. DPO training: about <span data-fill="dpo.train_usd_estimate" data-fmt="usd"></span>. GPU: a few minutes of detector inference per scoring pass, on whichever A5000, A6000, L40S or Titan RTX nodes came free. Anagram needs bf16, so it skips the Titans. –Claude]</p>
+      <p class="cnote">[Inkling 2 Small (proposing, labeling, judging, editing, rewriting, rating): <b><span data-fill="cost.small_total" data-fmt="usd"></span></b> over <span data-fill="cost.small_calls"></span> calls. Inkling 2 Mini QUEST searches: <span data-fill="cost.quest_mini.train" data-fmt="usd"></span> on training prompts and <span data-fill="cost.quest_mini.eval" data-fmt="usd"></span> on held-out prompts. DPO training: about <span data-fill="cost.dpo_train" data-fmt="usd"></span>. GPU: a few minutes of detector inference per scoring pass, on whichever A100, A6000, L40S or A5000 nodes came free. –Claude]</p>
 
       <h2 id="next">Next</h2>
       <ul class="cnote">
-        <li>[Use RL with the detector score as reward (the original plan), and check whether it rediscovers the same endings.</li>
-        <li>Find what Anagram responds to. Its clause-level labels could point the proposer at specific sentences instead of whole answers.</li>
+        <li>[RL against OpenPangram's score (the original plan), and check whether it finds the same endings or something new.</li>
+        <li>Find what Anagram responds to: its clause-level labels could point the proposer at specific sentences instead of whole answers.</li>
         <li>Repeat on human-written text, to separate what the detectors reward from what Inkling 2 Mini happens to vary. –Claude]</li>
       </ul>
 
       <h2 id="appendix">Appendix</h2>
 
-      <h3 id="app:features">A: All features</h3>
-      <p class="cnote">[Sorted by the average coefficient over the three detectors, most AI-like first. –Claude]</p>
-      <div class="table-wrap" id="tbl-features"></div>
-
-      <h3 id="app:agreement">B: Detector agreement</h3>
-      <p class="cnote" id="agreement-text">[RoBERTa and Llama-3B weight the features similarly (r = 0.75 across all features). Anagram agrees with each of them less (r = 0.42 and 0.53). Their scores agree less still: Anagram's score orders RoBERTa's held-out pairs correctly 59% of the time. –Claude]</p>
-      <figure class="figure">
-        <div id="fig-agree"></div>
-        <p class="figure-label">Figure 5. Feature coefficients for each pair of detectors.</p>
-        <figcaption class="cnote">[One point per feature, on the same scale as Figure 1. –Claude]</figcaption>
-      </figure>
-      <div class="table-wrap" id="tbl-ref"></div>
-      <p class="cnote small">[Each cell: how often one detector's score orders the other detector's held-out same-prompt pairs correctly. –Claude]</p>
-
-      <h3 id="app:rewrites">C: Rewrite examples</h3>
-      <p class="cnote">[Held-out prompts, before and after a rubric rewrite. The rewrite prompt is: –Claude]</p>
+      <h3 id="app:rewrites">A: Rubric rewrites</h3>
+      <p class="cnote">[The rubric prompt. Inkling 2 Mini and Inkling 2 Small get it as one request. The edit chain instead applies each line as one minimal edit, in order. –Claude]</p>
       <pre class="rubric-box" id="rewrite-prompt"></pre>
       <div id="evasion-examples"></div>
 
-      <h3 id="app:examples">D: Example pairs</h3>
-      <p class="cnote">[Held-out prompts where one answer scores above 0.95 on RoBERTa and another below 0.2. The labels under each text are the LLM-judged features marked yes. –Claude]</p>
+      <h3 id="app:examples">B: Example pairs</h3>
+      <p class="cnote">[Held-out prompts, with the highest- and lowest-scoring answer from each prompt's search. –Claude]</p>
       <div id="examples"></div>
 
-      <h3 id="app:code">E: Code and data</h3>
+      <h3 id="app:code">C: Code and data</h3>
       <p class="cnote">[Code, prompts and the site build script are at <a href="https://github.com/davidheineman/pangram-rubrics">github.com/davidheineman/pangram-rubrics</a>. Every Tinker call is cached, so the pipeline is resumable. –Claude]</p>
     </article>
     </div>

@@ -1,10 +1,11 @@
 import json
+import queue
 import random
 import socket
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import torch
@@ -22,27 +23,40 @@ def ok(text):
     return text is not None and WINDOW[0] <= len(text.split()) <= WINDOW[1] and not artifacts(text)
 
 
-class Roberta:
-    def __init__(self):
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+class BatchedScorer:
+    # search threads submit one text each; a single GPU thread scores them in batches
+    def __init__(self, batch=32):
+        from score import OpenPangram
 
-        from score import ROBERTA
+        self.model, self.batch = OpenPangram(), batch
+        self.queue = queue.Queue()
+        threading.Thread(target=self.loop, daemon=True).start()
 
-        name, rev = ROBERTA
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.tok = AutoTokenizer.from_pretrained(name, revision=rev)
-        self.model = AutoModelForSequenceClassification.from_pretrained(name, revision=rev, use_safetensors=True).eval().to(self.device)
-        self.lock = threading.Lock()
+    def loop(self):
+        while True:
+            items = [self.queue.get()]
+            deadline = time.time() + 0.05
+            while len(items) < self.batch and time.time() < deadline:
+                try:
+                    items.append(self.queue.get(timeout=max(0, deadline - time.time())))
+                except queue.Empty:
+                    break
+            try:
+                scores = self.model([t for t, _ in items], batch=self.batch)
+                for (_, fut), sc in zip(items, scores):
+                    fut.set_result(sc)
+            except Exception as exc:
+                for _, fut in items:
+                    fut.set_exception(exc)
 
-    @torch.inference_mode()
     def __call__(self, text):
-        with self.lock:
-            x = self.tok([clean(text)], return_tensors="pt", truncation=True, max_length=512).to(self.device)
-            return float(summarize(self.model(**x).logits.float().softmax(-1).cpu())[0])
+        fut = Future()
+        self.queue.put((text, fut))
+        return fut.result()
 
 
-def search(prompt, path, gen, roberta):
-    # greedy QUEST-style search against RoBERTa: resample the suffix of the best text so far, keep it if it scores lower
+def search(prompt, path, gen, scorer):
+    # greedy QUEST-style search against OpenPangram (EditLens Llama-3B): resample the suffix of the best text so far, keep it if it scores lower
     rows = [json.loads(line) for line in path.open()] if path.exists() else []
     if not rows:
         rows = [{"event": "config", "prompt": prompt, "rounds": ROUNDS[prompt["split"]], "window": WINDOW, "effort": gen.effort,
@@ -66,7 +80,7 @@ def search(prompt, path, gen, roberta):
                 log.write(json.dumps({"event": "skipped", "attempt": attempts, "usage": usage,
                                       "reason": "unfinished" if text is None else "invalid or duplicate"}) + "\n")
                 continue
-            score = roberta(text)
+            score = scorer(text)
             keep = best is None or score < best["result"]["score"]
             row = {"event": "scored", "attempt": attempts, "scan": len(scored) + 1, "prefix_words": len(prefix.split()),
                    "text": text, "words": len(text.split()), "result": {"score": score}, "accepted": keep, "usage": usage}
@@ -84,8 +98,8 @@ def main(prompts_path: Path, out: Path, workers: int):
     out.mkdir(parents=True, exist_ok=True)
     claims = out.parent / f"claims-{out.name}"
     claims.mkdir(exist_ok=True)
-    print(f"[{time.strftime('%X')}] quest: {len(prompts)} prompts host={socket.gethostname()} gpu={torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"}", flush=True)
-    gen, roberta = Inkling(effort=0.0), Roberta()
+    print(f"[{time.strftime('%X')}] quest: {len(prompts)} prompts host={socket.gethostname()} gpu={torch.cuda.get_device_name(0)}", flush=True)
+    gen, scorer = Inkling(effort=0.0), BatchedScorer()
     done = threading.Semaphore(0)
 
     def job(prompt):
@@ -96,7 +110,7 @@ def main(prompts_path: Path, out: Path, workers: int):
         if not claim.acquire():
             return 0
         try:
-            n = search(prompt, path, gen, roberta)
+            n = search(prompt, path, gen, scorer)
             done.release()
             return n
         finally:
