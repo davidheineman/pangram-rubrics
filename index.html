@@ -7,7 +7,7 @@
   <meta name="description" content="Extracting natural-language rubrics from two AI-text detectors (OpenPangram and Anagram), testing them causally, and using them to rewrite text past the detectors.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,200..900;1,8..60,200..900&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,200..900;1,8..60,200..900&family=Kalam:wght@300;400&display=swap">
   <link rel="stylesheet" href="style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
   <script defer src="data/site-data.js"></script>
@@ -32,7 +32,7 @@
     <figure class="lead-figure">
       <div id="fig-features"></div>
       <p class="figure-label">Figure 1. The text features that best predict two AI-text detectors on Inkling 2 Mini answers.</p>
-      <figcaption class="cnote">[Brown labels are <b>programmatic</b> features (computed in code); black labels are <b>LLM-judged</b> (a yes/no question answered by Inkling 2 Small). Each dot is a ridge-regression coefficient on the detector's logit score, with prompt fixed effects, in standard deviations of that detector's score per standard deviation of the feature. Bars are 95% bootstrap intervals over prompts. Shown are the 10 most AI-like and 10 most human-like features; click the bracket for all of them, and hover a row for the exact question. –Claude]</figcaption>
+      <figcaption class="cnote">[Gray labels are <b>programmatic features</b>, computed in code. Black labels are <b>LLM-judge features</b>, yes/no questions answered by Inkling 2 Small. Each dot is a ridge-regression coefficient on the detector's logit score, with prompt fixed effects, in standard deviations of that detector's score per standard deviation of the feature. Bars are 95% bootstrap intervals over prompts. Shown are the 10 most AI-like and 10 most human-like features; click the bracket for all of them, and hover a row for the exact question. –Claude]</figcaption>
     </figure>
 
     <div class="blog-content">
@@ -70,26 +70,26 @@
 
       <h3 id="regression">Regression performance</h3>
       <p class="cnote">[For OpenPangram, the features order 74% of held-out same-prompt pairs correctly and explain a quarter of the within-prompt variation (Table 1). Word count alone is at chance. Most of the accuracy comes from a few features: mean word length alone gets 65%, the best 3 get 70%, the best 10 get 73% (Figure 2). Anagram is much harder to explain. The features reach 67% (R² 0.06), and OpenPangram's own score predicts Anagram better (71%) than the features do. –Claude]</p>
-      <div class="table-wrap" id="tbl-fit"></div>
-      <p class="cnote small">[Table 1. Predicting each detector on held-out prompts. <b>R²</b> is the share of variation in the detector's logit score between answers to the same prompt that the predictors explain. <b>Pair accuracy</b>: for two answers to the same prompt, how often the predictors order them the way the detector does (50% is chance). The last row uses the other detector's score as the predictor. –Claude]</p>
       <figure class="figure">
         <div id="fig-forward"></div>
-        <p class="figure-label">Figure 2. Pair accuracy as features are added one at a time.</p>
-        <figcaption class="cnote">[Greedy forward selection on training prompts, scored on held-out prompts. Dashed lines are the models with every feature. Hover a point to see which feature was added. –Claude]</figcaption>
+        <p class="figure-label">Figure 2. Accuracy at predicting the detector as features are added one at a time.</p>
+        <figcaption class="cnote">[Features are added greedily on training prompts and scored on held-out prompts. Pair accuracy: for two answers to the same prompt, how often the features order them the way the detector does. Hover the curve to see which feature was added. –Claude]</figcaption>
       </figure>
+      <div class="table-wrap" id="tbl-fit"></div>
+      <p class="cnote small">[Table 1. Predicting each detector on held-out prompts. <b>R²</b> is the share of variation in the detector's logit score between answers to the same prompt that the predictors explain. <b>Pair accuracy</b>: for two answers to the same prompt, how often the predictors order them the way the detector does (50% is chance). The last row uses the other detector's score as the predictor. –Claude]</p>
 
       <h3 id="rubric">Refining the rubric</h3>
       <p class="cnote">[Argo checks a rubric by asking whether a judge given the rubric can predict the model it describes (Figure 3). Without a rubric, Inkling 2 Small already agrees with OpenPangram on 69% of held-out pairs: its own sense of what reads as AI is close to OpenPangram's. –Claude]</p>
       <ul class="cnote">
-        <li>[<b>A full rubric helps:</b> 81% with 12 or 24 features.</li>
+        <li>[<b>A full rubric helps:</b> 80% with 12 features, 81% with 24.</li>
         <li><b>A short rubric hurts</b> (60–64% with 1–3 features). The judge leans on the few cues it is given and drops its own judgment.</li>
         <li><b>Word length isn't needed.</b> The 12-feature rubric without it scores the same (81%).</li>
         <li><b>Anagram barely moves:</b> 54% with no rubric, at most 63% with one. –Claude]</li>
       </ul>
       <figure class="figure">
         <div id="fig-judge"></div>
-        <p class="figure-label">Figure 3. How often an LLM judge picks the same answer as each detector, by rubric.</p>
-        <figcaption class="cnote">[Inkling 2 Small sees two held-out answers to the same prompt and guesses which one the detector scored as more AI-like. Rubrics are built from the OpenPangram regression unless noted. Bars are 95% bootstrap intervals. –Claude]</figcaption>
+        <p class="figure-label">Figure 3. A longer rubric helps an LLM judge predict OpenPangram.</p>
+        <figcaption class="cnote">[Inkling 2 Small sees two held-out answers to the same prompt and guesses which one the detector scored as more AI-like, given a rubric of the top OpenPangram features. Bars are 95% bootstrap intervals. –Claude]</figcaption>
       </figure>
       <p class="cnote">[The 12-feature rubric, as the judge sees it: –Claude]</p>
       <pre class="rubric-box" id="judge-rubric"></pre>
@@ -125,12 +125,12 @@
       <figure class="figure is-wide">
         <div id="fig-evasion"></div>
         <p class="figure-label">Figure 6. Cost against detection for each way of rewriting Inkling 2 Mini's answers.</p>
-        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Flagged</b> is the share of answers a detector scores above 0.5 (for Anagram, an official <code>ai_share</code> above 0.5). <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
+        <figcaption class="cnote">[One answer per held-out prompt and method. <b>Passes as human</b> is the share of answers a detector scores at or below 0.5 (for Anagram, an official <code>ai_share</code> at or below 0.5), so higher is better. <b>Cost</b> counts every Tinker token, discarded samples included, at Inkling 2 Mini prices. DPO also has a one-time cost for its search data and training (hover). QUEST's detector calls, a few GPU-seconds per answer, aren't counted. –Claude]</figcaption>
       </figure>
       <ul class="cnote">
-        <li>[<b>OpenPangram is hard to fool.</b> Nothing gets its flag rate below 82%, down from 98%. QUEST gets there for $13 per thousand answers. DPO reaches 89% for $0.20 per thousand plus $3.43 once, with better quality than the original answers.</li>
-        <li><b>A rubric only helps if the rewriter follows it.</b> Inkling 2 Mini rewriting its own answer ignores the rubric: the sweeping endings stay, and typos actually go down. It doesn't move either detector (98–99% flagged). Inkling 2 Small follows it, and gets OpenPangram to 89–91% for $2–5 per thousand, but quality drops from 7.6 to 5.5. The rubric asks for typos and shaky claims, and the output has them.</li>
-        <li><b>Little transfers.</b> QUEST and the Small rewrite move OpenPangram, the detector they target, and leave Anagram flagging 92–98%. DPO and the edit chain move both by about the same amount. –Claude]</li>
+        <li>[<b>OpenPangram is hard to fool.</b> Without intervention, 2% of answers pass as human. The best method, QUEST, gets that to 18%, for $13 per thousand answers. DPO gets 11% for $0.20 per thousand plus $3.43 once, with better quality than the original answers.</li>
+        <li><b>A rubric only helps if the rewriter follows it.</b> Inkling 2 Mini rewriting its own answer ignores the rubric: the sweeping endings stay, and typos actually go down. It gets 1–2% past either detector. Inkling 2 Small follows the rubric and gets 9–11% past OpenPangram for $2–5 per thousand, but quality drops from 7.6 to 5.5. The rubric asks for typos and shaky claims, and the output has them.</li>
+        <li><b>Little transfers.</b> QUEST and the Small rewrite target OpenPangram and barely move Anagram (2–8% pass). DPO and the edit chain move both detectors by about the same amount. –Claude]</li>
       </ul>
 
       <h2 id="cost">Cost</h2>
