@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What do AI-text detectors look for?</title>
+  <meta name="description" content="Extracting natural-language rubrics from the OpenPangram AI-text detectors, using Inkling 2 Small to propose, label and test features of Inkling 2 Mini text.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,200..900;1,8..60,200..900&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script defer src="data/site-data.js"></script>
+  <script defer src="figures.js"></script>
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="site-nav" aria-label="Primary navigation">
+      <a href="https://davidheineman.com/">&larr; homepage</a>
+    </nav>
+  </header>
+
+  <main class="post">
+    <header class="hero">
+      <h1>What do AI-text detectors look for?</h1>
+      <p class="subtitle">[caption]</p>
+      <div class="byline">David Heineman</div>
+      <time datetime="2026-12-30">DECEMBER 30, 2026</time>
+    </header>
+
+    <figure class="lead-figure">
+      <div id="fig-features"></div>
+      <p class="figure-label">Figure 1. The 20 text features that best predict OpenPangram's score on Inkling 2 Mini responses.</p>
+      <figcaption class="cnote">[Each row is a feature, either computed in code (gray labels) or proposed and labeled by Inkling 2 Small (black labels). Dots are ridge-regression coefficients on the detector's logit score, per standard deviation of the feature, with prompt fixed effects; bars are 95% bootstrap intervals over prompts. Right of zero means the feature makes a text look more AI-written. Hover a row for the exact yes/no question. –Claude]</figcaption>
+    </figure>
+
+    <div class="blog-content">
+    <aside class="blog-sidebar">
+      <div class="blog-sidebar-inner">
+        <nav aria-label="Table of contents">
+          <div class="sidebar-label">Contents</div>
+          <ol></ol>
+        </nav>
+      </div>
+    </aside>
+
+    <article class="body">
+      <h2 id="setup">Setup</h2>
+      <div class="paragraph-with-sidenote">
+        <aside class="sidenote">
+          <p id="sidenote-1" class="cnote"><span class="sn-num">1</span>[The rewrites come from QUEST-style resampling against RoBERTa: each continues a prefix of the best text so far. Texts for the same prompt therefore often share an opening and differ in how they continue. –Claude]</p>
+        </aside>
+        <p class="cnote">[The texts are <span data-fill="n_texts"></span> Inkling 2 Mini responses to <span data-fill="n_prompts"></span> Alpaca prompts, taken from the 309K scored rewrites in <a href="https://github.com/davidheineman/adversarial-pangram">adversarial-pangram</a>.<sup><a href="#sidenote-1">1</a></sup> For each prompt I keep 10 responses whose RoBERTa scores spread evenly over that prompt's range. <span data-fill="n_test_prompts"></span> prompts are held out for evaluation. –Claude]</p>
+      </div>
+      <p class="cnote">[Two detectors, both run locally on Stanford GPUs: OpenPangram <b>RoBERTa-large</b> and OpenPangram <b>Llama-3.2-3B</b> (the EditLens checkpoints). Each returns a score from 0 (human) to 1 (AI). Both lowercase the text and strip emoji before scoring, so capitalization and emoji can't matter. –Claude]</p>
+      <p class="cnote">[Every LLM call uses Inkling 2 Small on Tinker. The pipeline: –Claude]</p>
+      <ol class="cnote">
+        <li>[<b>Propose.</b> Show Inkling 25 batches of 8 same-prompt pairs, each a text RoBERTa scores above the other by at least 0.5. Ask for 10 checkable yes/no properties per batch that separate the two sides. Merge the 250 hypotheses into 27 features.</li>
+        <li><b>Label.</b> Answer every feature question for every text (about 10K calls). Add 24 surface features computed in code: word and sentence length, punctuation rates, pronouns, hedges, stock "AI words", and so on.</li>
+        <li><b>Regress.</b> Fit a ridge regression of each detector's logit score on the features, after subtracting each prompt's mean. Measure R² and pairwise ordering accuracy on held-out prompts.</li>
+        <li><b>Residual round.</b> Show Inkling 48 training pairs the regression orders wrong, ask for new properties that aren't on the list, merge them into 15 more features, label and refit.</li>
+        <li><b>Rubric check.</b> Write the top 12 features as a rubric and ask Inkling which text of a held-out pair the detector flagged, with and without the rubric. This is the evaluation Argo uses.</li>
+        <li><b>Causal edits.</b> For the top 10 LLM features, have Inkling minimally edit 50 texts to add the feature and 50 to remove it, check the edit worked, and rescore. –Claude]</li>
+      </ol>
+
+      <h2 id="artifacts">Degenerate rewrites</h2>
+      <div class="paragraph-with-sidenote">
+        <aside class="sidenote">
+          <p id="sidenote-2" class="cnote"><span class="sn-num">2</span>[This table uses a first sample drawn with no filter, picked to spread RoBERTa scores. That oversamples texts RoBERTa scores low, so the RoBERTa gaps are inflated relative to Llama's. –Claude]</p>
+        </aside>
+        <p class="cnote">[The first proposals pointed at a problem with the data. Many low-scoring rewrites aren't human-like prose. They are broken: Inkling 2 Mini leaked its drafting notes into the answer ("Need final only paragraph. 172 words. Check no title/markup."), stopped mid-sentence at the 250-token cap, or produced spacing glitches. RoBERTa scores all three as much more human.<sup><a href="#sidenote-2">2</a></sup> Llama-3B is fooled less. –Claude]</p>
+      </div>
+      <div class="table-wrap" id="tbl-artifacts"></div>
+      <p class="cnote">[So part of what the adversarial search found was a shortcut: degrade the text. Everything below uses only clean texts, with no leaked notes, no unfinished ending and no spacing glitch. –Claude]</p>
+
+      <h2 id="explained">How much do the features explain?</h2>
+      <p class="cnote">[On held-out prompts, all 65 features together explain a third of RoBERTa's within-prompt variation and order 73% of same-prompt pairs correctly. Llama-3B's score orders RoBERTa's pairs correctly only 70% of the time, so the feature list predicts RoBERTa better than the other detector does. Neither half of the feature set does well alone: the code-computed and LLM-proposed features each explain about 18–20%, so they capture different things. –Claude]</p>
+      <div class="table-wrap" id="tbl-fit"></div>
+      <p class="cnote">[The residual round barely helped: RoBERTa R² went from 0.329 to 0.330 and pairwise accuracy from 72.4% to 73.3%. Several round-2 features came out with the opposite sign from the one Inkling predicted. –Claude]</p>
+
+      <h2 id="features">What the detectors respond to</h2>
+      <p class="cnote">[More AI-like, for both detectors: –Claude]</p>
+      <ul class="cnote">
+        <li>[<b>Longer words.</b> The strongest single predictor (+0.50 per s.d. for RoBERTa, +0.25 for Llama).</li>
+        <li><b>No sign of a writer.</b> No mention of the prompt, the format or the drafting process, and no first-person hedges ("I can't verify").</li>
+        <li><b>A sweeping closing line</b> that broadens to significance or values ("…the impossibility of reclaiming the past").</li>
+        <li><b>Stock vocabulary</b> (crucial, robust, nuanced, foster…) and <b>abstract value words</b> (resilience, accountability, well-being). –Claude]</li>
+      </ul>
+      <p class="cnote">[More human-like: –Claude]</p>
+      <ul class="cnote">
+        <li>[<b>Meta-commentary</b> about the prompt or format, even after the regex filter. This is the strongest human-side feature.</li>
+        <li><b>Uneven sentence lengths</b> and <b>exact quantities</b> (73.5 m, two to four minutes).</li>
+        <li><b>Semicolons and em dashes.</b> Once word length and the other features are controlled for, both push the score toward human, not AI.</li>
+        <li><b>Assistant-style offers</b> ("if you want, I can…"), mostly for RoBERTa. –Claude]</li>
+      </ul>
+      <p class="cnote">[The two detectors mostly agree on direction. They part on "not X but Y" constructions and unprompted attribution fragments, which matter only to RoBERTa. –Claude]</p>
+      <figure class="figure is-wide">
+        <div id="fig-features-all"></div>
+        <p class="figure-label">Figure 2. Coefficients for every feature.</p>
+        <figcaption class="cnote">[Same model as Figure 1. The tabs filter by where the feature came from. Features are correlated (for example "avoids meta-commentary" and "mentions the prompt or format"), so read single coefficients with care. –Claude]</figcaption>
+      </figure>
+
+      <h2 id="rubric">Does the rubric help a judge?</h2>
+      <p class="cnote">[This is Argo's test. Without a rubric, Inkling 2 Small is at chance at guessing which text RoBERTa flagged. With the 12-line rubric below, it agrees with RoBERTa on 76% of 500 held-out pairs. Argo reports about 76% for its reward-model rubrics. –Claude]</p>
+      <div class="table-wrap" id="tbl-judge"></div>
+      <pre class="rubric-box" id="judge-rubric"></pre>
+
+      <h2 id="causal">Causal edits</h2>
+      <p class="cnote">[Regression coefficients are correlations. To check causation, Inkling 2 Small made minimal edits that add or remove one feature, a relabel confirmed the edit worked (74–100% did, depending on the feature), and both detectors rescored the result. Control edits that only reword a few words move RoBERTa by less than 0.01. –Claude]</p>
+      <ul class="cnote">
+        <li>[<b>8 of the 10 features are causal for RoBERTa in both directions.</b> Adding the feature moves the score the way the regression predicts, and removing it moves the score the other way.</li>
+        <li>The largest effects are from signs of a writer. Adding an assistant-style offer ("if you want, I can…") drops RoBERTa by 0.32. Deleting meta-commentary about the prompt raises it by 0.27.</li>
+        <li>On the AI side, adding significance-heavy framing raises RoBERTa by 0.21, and a sweeping closing takeaway by 0.16.</li>
+        <li>Llama-3B moves in the same direction but by about a third as much, and several of its intervals include zero.</li>
+        <li>The two round-2 features tested (qualified nuance, stakeholder framing) show no consistent effect, which fits how little the residual round added. –Claude]</li>
+      </ul>
+      <figure class="figure is-wide">
+        <div id="fig-causal"></div>
+        <p class="figure-label">Figure 3. Change in detector score when Inkling adds or removes a feature.</p>
+        <figcaption class="cnote">[Each point averages up to 50 minimal edits, keeping only edits where a relabel confirms the feature flipped. Bars are 95% bootstrap intervals. The gray band is the 95% interval for control edits that reword a few words without changing style. Hover for how many edits were verified. –Claude]</figcaption>
+      </figure>
+
+      <h2 id="cost">Cost</h2>
+      <p class="cnote">[Tinker: <b><span data-fill="cost.total" data-fmt="usd"></span></b> over <span data-fill="cost.calls"></span> Inkling 2 Small calls. Labeling was about 60% of that. GPU: a few minutes of RoBERTa and Llama-3B inference per scoring pass, on whichever A5000, Titan RTX or L40S nodes came free. Wall time was about 40 minutes of pipeline, most of it labeling and waiting for the GPU queue. –Claude]</p>
+
+      <h2 id="next">Next</h2>
+      <ul class="cnote">
+        <li>[Ablate the feature list: does a judge with only the top 3 features do as well?</li>
+        <li>Use the causally confirmed features as an evasion recipe and compare against QUEST and DPO from adversarial-pangram.</li>
+        <li>Repeat with a larger proposer and labeler, and on human text, to separate "what the detector rewards" from "what Inkling 2 Mini varies". –Claude]</li>
+      </ul>
+
+      <h2 id="appendix">Appendix</h2>
+
+      <h3 id="app:features">A: All features</h3>
+      <p class="cnote">[Sorted by RoBERTa coefficient. Prevalence is the share of texts labeled yes, or the mean value for features computed in code. –Claude]</p>
+      <div class="table-wrap" id="tbl-features"></div>
+
+      <h3 id="app:examples">B: Example pairs</h3>
+      <p class="cnote">[Held-out prompts where one response scores above 0.95 and another below 0.2. The labels under each text are the LLM features marked yes. –Claude]</p>
+      <div id="examples"></div>
+
+      <h3 id="app:code">C: Code and data</h3>
+      <p class="cnote">[Code, prompts and the site build script are at <a href="https://github.com/davidheineman/pangram-rubrics">github.com/davidheineman/pangram-rubrics</a>. Every Tinker call is cached, so the pipeline is resumable. –Claude]</p>
+    </article>
+    </div>
+  </main>
+</body>
+</html>
