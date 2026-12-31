@@ -402,3 +402,9 @@ a { color: inherit; }
 .example-s { margin-bottom: 3px; color: #6c6c66; font-size: 12px; font-variant-numeric: tabular-nums; }
 .example-f { margin-top: 5px; color: #8a8a83; font-size: 11.5px; }
 .table-wrap { margin: 8px 0 28px; overflow-x: auto; }
+.chart-more { fill: #5f603b; font-size: 13px; font-weight: 500; cursor: pointer; }
+.chart-more:hover { fill: #0fa0ce; text-decoration: underline; }
+.ref-table { max-width: 420px; margin: 0 auto; }
+#fig-agree svg { margin: 0 auto; }
+.causal-table { max-width: 520px; margin: 0 auto; }
+.causal-table td:not(:first-child), .causal-table th:not(:first-child) { text-align: center; }

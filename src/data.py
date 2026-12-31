@@ -95,4 +95,7 @@ def scores(cfg, name="texts"):
     for file in sorted((cfg.path / f"scores-{name}").glob("shard-*.jsonl")):
         for row in read_jsonl(file):
             result[row["id"]] = row
+    for file in sorted((cfg.path / f"scores-anagram-{name}").glob("shard-*.jsonl")):
+        for row in read_jsonl(file):
+            result.setdefault(row["id"], {}).update(row)
     return result

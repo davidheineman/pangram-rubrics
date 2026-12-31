@@ -15,7 +15,7 @@ from config import load
 from tinker_client import Client
 
 console = Console()
-CLASSIFIERS = ("roberta", "llama")
+CLASSIFIERS = ("roberta", "llama", "anagram")
 
 
 def say(msg):
@@ -38,7 +38,7 @@ def logit(p):
 def wait_for_scores(cfg, name, n):
     shards = (n + 249) // 250
     while True:
-        done = len(list((cfg.path / f"scores-{name}").glob("shard-*.jsonl")))
+        done = min(len(list((cfg.path / f"scores-{d}").glob("shard-*.jsonl"))) for d in (name, f"anagram-{name}"))
         if done >= shards:
             return data.scores(cfg, name)
         say(f"waiting for GPU scores: {name} {done}/{shards} shards")
@@ -106,7 +106,8 @@ def fit(texts, scores, features, labels):
     groups = np.array([t["prompt_id"] for t in texts])
     train = np.array([t["split"] == "train" for t in texts])
     names = [n for n, _ in surface.FEATURES] + [f["id"] for f in features]
-    sets = {"surface": s, "llm": l, "both": np.hstack([s, l])}
+    keep = [k for k, (n, _) in enumerate(surface.FEATURES) if n != "word_len"]
+    sets = {"surface": s, "llm": l, "both": np.hstack([s, l]), "no_wordlen": np.hstack([s[:, keep], l])}
     out = {"models": {}, "features": {}}
     for clf in CLASSIFIERS:
         raw = np.array([scores[t["id"]][clf] for t in texts])
@@ -143,11 +144,13 @@ def fit(texts, scores, features, labels):
         out["features"][fname]["mean"] = float(col.mean())
     ref = {}
     test = ~train
-    rob = np.array([scores[t["id"]]["roberta"] for t in texts])
-    lla = np.array([scores[t["id"]]["llama"] for t in texts])
-    ref["llama_predicts_roberta"] = pair_acc(logit(lla)[test], logit(rob)[test], groups[test], rob[test])[0]
-    ref["roberta_predicts_llama"] = pair_acc(logit(rob)[test], logit(lla)[test], groups[test], lla[test])[0]
-    ref["pearson_logit"] = float(np.corrcoef(logit(rob), logit(lla))[0, 1])
+    raw = {c: np.array([scores[t["id"]][c] for t in texts]) for c in CLASSIFIERS}
+    for a in CLASSIFIERS:
+        for b in CLASSIFIERS:
+            if a != b:
+                ref[f"{a}_predicts_{b}"] = pair_acc(logit(raw[a])[test], logit(raw[b])[test], groups[test], raw[b][test])[0]
+        for b in CLASSIFIERS:
+            ref[f"pearson_{a}_{b}"] = float(np.corrcoef(demean(logit(raw[a]), groups), demean(logit(raw[b]), groups))[0, 1])
     out["reference"] = ref
     return out
 

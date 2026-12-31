@@ -52,6 +52,8 @@ Answer with only "1" or "2"."""
 EDIT = {
     "remove": 'Edit the text below so that the answer to this question becomes NO: "{question}"',
     "add": 'Edit the text below so that the answer to this question becomes YES: "{question}"',
+    "shorter_words": "Rewrite the text below, replacing long, formal, or Latinate words with shorter everyday words wherever a plain synonym exists (for example 'utilize' -> 'use', 'demonstrate' -> 'show'). Do not change the sentences, meaning, word count, or structure otherwise.",
+    "longer_words": "Rewrite the text below, replacing short everyday words with longer, more formal or Latinate synonyms wherever one fits naturally (for example 'use' -> 'utilize', 'show' -> 'demonstrate'). Do not change the sentences, meaning, word count, or structure otherwise.",
     "control": "Make a small, meaning-preserving edit to the text below: reword a few words in one or two sentences without changing its style, structure, length, or tone.",
 }
 EDIT_TAIL = """
