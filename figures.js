@@ -7,7 +7,7 @@
     { key: "anagram", name: "Anagram-0.4B", short: "Anagram", color: "#9873B9" },
   ];
   const KIND_COLOR = { surface: "#B0702A", llm: "#1f1f1c" };
-  const KIND = { surface: "programmatic", "llm-r1": "LLM-judged (round 1)", "llm-r2": "LLM-judged (round 2)" };
+  const KIND = { surface: "programmatic", "llm-r1": "LLM-judged (round 1)", "llm-r2": "LLM-judged (round 2)", "llm-r3": "LLM-judged (round 3)" };
   const kindOf = (f) => (f.kind === "surface" ? "surface" : "llm");
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const pct = (v) => `${(100 * v).toFixed(0)}%`;
@@ -179,18 +179,18 @@
     if (!root) return;
     const C = D.judge.conditions;
     const order = [
-      ["no_rubric", "no rubric"], ["roberta_top3", "top 3 (RoBERTa fit)"], ["roberta_top6", "top 6"], ["roberta_top12", "top 12"],
+      ["no_rubric", "no rubric"], ["roberta_top1", "top 1 (RoBERTa fit)"], ["roberta_top3", "top 3"], ["roberta_top6", "top 6"], ["roberta_top12", "top 12"],
       ["roberta_top24", "top 24"], ["roberta_top12_no_wordlen", "top 12, no word length"], ["llama_top12", "top 12 (Llama-3B fit)"], ["anagram_top12", "top 12 (Anagram fit)"],
     ].filter(([k]) => C[k]);
     legend(root, CLF.map((c) => ({ name: `agrees with ${c.short}`, color: c.color })));
     const W = Math.min(root.clientWidth || 900, 860), rowH = 30, M = { t: 6, r: 20, b: 40, l: 210 };
     const H = M.t + M.b + rowH * order.length;
     const x = d3.scaleLinear().domain([0.4, 0.85]).range([M.l, W - M.r]);
-    const svg = d3.select(root).append("svg").attr("class", "chart-svg").attr("width", W).attr("height", H);
+    const svg = d3.select(root).append("svg").attr("class", "chart-svg").attr("width", W).attr("height", H).style("display", "block").style("margin", "0 auto");
     svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(6).tickSize(-(H - M.t - M.b)).tickFormat(""));
     svg.append("line").attr("x1", x(0.5)).attr("x2", x(0.5)).attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#999").attr("stroke-dasharray", "3 3");
     svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(6, "%").tickSizeOuter(0));
-    svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 6).attr("text-anchor", "middle").text("judge agreement with the detector (500–1000 held-out pairs)");
+    svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 6).attr("text-anchor", "middle").text("judge agreement with the detector (held-out pairs)");
     order.forEach(([k, label], i) => {
       const g = svg.append("g").attr("transform", `translate(0,${M.t + i * rowH})`);
       g.append("text").attr("x", M.l - 10).attr("y", rowH / 2).attr("dy", "0.35em").attr("text-anchor", "end").attr("font-size", 13).attr("fill", "#222").text(label);
@@ -271,28 +271,91 @@
   }
 
   function fitTable() {
-    const nS = D.features.filter((f) => f.kind === "surface").length, nL = D.features.length - nS;
-    const sets = [["surface", `${nS} programmatic`], ["llm", `${nL} LLM-judged`], ["both", "all features"], ["no_wordlen", "all but word length"]];
-    table("tbl-fit", ["Features", ...CLF.map((c) => `${c.short}<br>R² · pair acc.`)], sets.map(([k, label]) => [label, ...CLF.map((c) => {
-      const m = D.models[`${c.key}/${k}`];
-      return `${m.r2.toFixed(2)} · ${pct(m.pair_acc)}`;
-    })]));
+    const fw = (c, k) => D.forward[c.key][k - 1];
+    const cell = (m) => `${m.r2.toFixed(2)} · ${pct(m.pair_acc)}`;
+    const rows = [
+      ["word count only", ...CLF.map((c) => cell(D.baselines[`${c.key}/word_count`]))],
+      ["best single feature", ...CLF.map((c) => cell(fw(c, 1)))],
+      ["best 3 features", ...CLF.map((c) => cell(fw(c, 3)))],
+      ["best 10 features", ...CLF.map((c) => cell(fw(c, 10)))],
+      [`all ${D.features.length} features`, ...CLF.map((c) => cell(D.models[`${c.key}/both`]))],
+      ["all but word length", ...CLF.map((c) => cell(D.models[`${c.key}/no_wordlen`]))],
+      ["<i>the best other detector's score</i>", ...CLF.map((c) => {
+        const others = CLF.filter((o) => o.key !== c.key).map((o) => D.reference[`${o.key}_predicts_${c.key}`]);
+        return `– · ${pct(Math.max(...others))}`;
+      })],
+    ];
+    table("tbl-fit", ["Predictors", ...CLF.map((c) => `${c.short}<br>R² · pair acc.`)], rows, "fit-table");
+  }
+
+  /* ---------- forward selection ---------- */
+  function forward(el) {
+    const root = document.getElementById(el);
+    if (!root) return;
+    legend(root, CLF);
+    const W = Math.min(root.clientWidth || 700, 640), H = 300, M = { t: 10, r: 20, b: 44, l: 52 };
+    const kmax = D.forward.roberta.length;
+    const x = d3.scaleLinear().domain([1, kmax]).range([M.l, W - M.r]);
+    const all = CLF.map((c) => D.models[`${c.key}/both`].pair_acc);
+    const lows = CLF.map((c) => D.forward[c.key][0].pair_acc);
+    const y = d3.scaleLinear().domain([Math.min(0.5, d3.min(lows) - 0.02), Math.max(0.8, d3.max(all) + 0.02)]).range([H - M.b, M.t]);
+    const svg = d3.select(root).append("svg").attr("class", "chart-svg").attr("width", W).attr("height", H).style("display", "block").style("margin", "0 auto");
+    svg.append("g").attr("class", "chart-grid-lines").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)).tickFormat(""));
+    svg.append("g").attr("class", "chart-axis").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(kmax).tickFormat(d3.format("d")).tickSizeOuter(0));
+    svg.append("g").attr("class", "chart-axis").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5, "%").tickSizeOuter(0));
+    svg.append("text").attr("class", "chart-axis-label").attr("x", (M.l + W - M.r) / 2).attr("y", H - 8).attr("text-anchor", "middle").text("features (added greedily)");
+    svg.append("text").attr("class", "chart-axis-label").attr("transform", `translate(14,${(M.t + H - M.b) / 2}) rotate(-90)`).attr("text-anchor", "middle").text("pairwise accuracy");
+    CLF.forEach((c, i) => {
+      const pts = D.forward[c.key];
+      svg.append("line").attr("x1", M.l).attr("x2", W - M.r).attr("y1", y(all[i])).attr("y2", y(all[i])).attr("stroke", c.color).attr("stroke-dasharray", "3 4").attr("stroke-opacity", 0.7);
+      svg.append("path").datum(pts).attr("fill", "none").attr("stroke", c.color).attr("stroke-width", 2).attr("d", d3.line().x((p) => x(p.k)).y((p) => y(p.pair_acc)));
+      svg.selectAll(null).data(pts).join("circle").attr("cx", (p) => x(p.k)).attr("cy", (p) => y(p.pair_acc)).attr("r", 3.5).attr("fill", c.color)
+        .on("mousemove", (e, p) => showTip(`<div class="tip-head">${c.short}: ${p.k} feature${p.k > 1 ? "s" : ""}</div><div class="tip-sub">added: ${esc(p.name)}</div><div class="tip-row">pairwise accuracy<b>${pct(p.pair_acc)}</b></div><div class="tip-row">R²<b>${p.r2.toFixed(2)}</b></div>`, e))
+        .on("mouseleave", hideTip);
+    });
+  }
+
+  /* ---------- evasion ---------- */
+  function evasionTable() {
+    const E = D.evasion;
+    if (!E || !E.baseline) return;
+    const order = [
+      ["baseline", "No intervention (one sample)"],
+      ["quest", "Repeated sampling (QUEST, up to 100 rounds vs RoBERTa)"],
+      ["dpo", "DPO on QUEST pairs"],
+      ["dpo_raw", "DPO on QUEST pairs, unfiltered"],
+      ["rewrite_plain", "Rewrite: \"make it read as human\""],
+      ["rewrite_rubric_style", "Rewrite with rubric (avoid AI-side features)"],
+      ["rewrite_rubric_full", "Rewrite with rubric (all causal features)"],
+    ].filter(([k]) => E[k]);
+    const per = (v) => `$${(1000 * v).toFixed(2)}`;
+    table("tbl-evasion", ["Method", "Cost per<br>1K outputs", ...CLF.map((c) => `${c.short}<br>flagged`), "Quality<br>(1–10)"],
+      order.map(([k, label]) => [label + (k.startsWith("dpo") && E[k].one_time_usd ? ` <span class="tbl-note">+ $${(E[k].one_time_usd + D.cost.quest_mini.train).toFixed(2)} once</span>` : ""),
+        per(E[k].usd_per_output), ...CLF.map((c) => pct(E[k][c.key].flagged)), E[k].quality.toFixed(1)]), "evasion-table");
+  }
+
+  function evasionExamples() {
+    const pre = document.getElementById("rewrite-prompt");
+    if (pre && D.rewrite) {
+      const [goal, rubric] = D.rewrite.prompts.rewrite_rubric_full;
+      pre.textContent = D.rewrite.template.replace("{goal}", goal).replace("{rubric}", rubric).replace("{instruction}", "<instruction>").replace("{text}", "<first answer>");
+    }
+    const root = document.getElementById("evasion-examples");
+    if (!root || !D.evasion_examples || !D.evasion_examples.length) return;
+    const label = { baseline: "no intervention", rewrite_rubric_style: "rubric rewrite (avoid AI-side features)", rewrite_rubric_full: "rubric rewrite (all causal features)" };
+    root.innerHTML = D.evasion_examples.map((ex) => `<div class="example"><div class="example-q">${esc(ex.instruction)}</div>
+      ${Object.keys(label).map((m) => `<div class="example-t"><div class="example-s">${label[m]} · ${CLF.map((c) => `${c.short} ${ex[m][c.key] == null ? "–" : ex[m][c.key].toFixed(2)}`).join(" · ")}</div>${esc(ex[m].text)}</div>`).join("")}</div>`).join("");
   }
 
   function refTable() {
     table("tbl-ref", ["Predicting →", ...CLF.map((c) => c.short)], CLF.map((a) => [a.short, ...CLF.map((b) => (a.key === b.key ? "—" : pct(D.reference[`${a.key}_predicts_${b.key}`])))]), "ref-table");
   }
 
-  function artifactTable() {
-    table("tbl-artifacts", ["Artifact", "Share", ...CLF.map((c) => `${c.short}<br>with / without`)],
-      D.artifacts.rows.map((r) => [r.label, pct(r.prevalence), ...CLF.map((c) => `${r[c.key].with.toFixed(2)} / ${r[c.key].without.toFixed(2)}`)]));
-  }
-
   function featureTable() {
     const fs = D.features.slice().sort((a, b) => meanCoef(b) - meanCoef(a));
-    table("tbl-features", ["Feature", "Type", "Prev.", ...CLF.map((c) => c.short)], fs.map((f) => [
+    table("tbl-features", ["Feature", "Type"], fs.map((f) => [
       `<b style="color:${KIND_COLOR[kindOf(f)]}">${esc(f.name)}</b>${f.kind === "surface" ? "" : `<span class="tbl-q">${esc(f.question)}</span>`}`,
-      KIND[f.kind], f.kind === "surface" ? f.mean.toFixed(2) : pct(f.mean), ...CLF.map((c) => f2(f[c.key].coef))]), "feature-table");
+      KIND[f.kind]]), "feature-table");
   }
 
   function causalTable() {
@@ -300,9 +363,15 @@
     if (!C) return;
     const ids = [...new Set(CLF.flatMap((c) => C[c.key]))];
     const name = (id) => (D.features.find((f) => f.id === id) || { name: id }).name;
-    ids.sort((a, b) => CLF.filter((c) => C[c.key].includes(b)).length - CLF.filter((c) => C[c.key].includes(a)).length);
-    table("tbl-causal", ["Feature (causal in both directions)", ...CLF.map((c) => c.short)],
-      ids.map((id) => [esc(name(id)), ...CLF.map((c) => (C[c.key].includes(id) ? `<span style="color:${c.color}">●</span>` : `<span style="color:#ccc">·</span>`))]), "causal-table");
+    const add = (id, c) => (D.causal.find((r) => r.id === id && r.direction === "add") || {})[c];
+    const mark = (id, c) => {
+      if (!C[c.key].includes(id)) return `<span style="color:#ccc">·</span>`;
+      const up = add(id, c.key).mean > 0;
+      return `<span style="color:${c.color}" title="${up ? "adding it raises" : "adding it lowers"} the ${c.short} score">${up ? "▲" : "▼"}</span>`;
+    };
+    const n = (id) => CLF.filter((c) => C[c.key].includes(id)).length;
+    ids.sort((a, b) => n(b) - n(a) || add(b, "roberta").mean - add(a, "roberta").mean);
+    table("tbl-causal", ["Feature", ...CLF.map((c) => c.short)], ids.map((id) => [esc(name(id)), ...CLF.map((c) => mark(id, c))]), "causal-table");
   }
 
   function examples() {
@@ -328,8 +397,10 @@
     judge("fig-judge");
     causal("fig-causal");
     fitTable();
+    forward("fig-forward");
+    evasionTable();
+    evasionExamples();
     refTable();
-    artifactTable();
     featureTable();
     causalTable();
     examples();
