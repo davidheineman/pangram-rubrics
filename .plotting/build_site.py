@@ -150,11 +150,13 @@ def main():
         fid, direction = key.split("/")
         causal_rows.append({"id": fid, "direction": direction, "name": names.get(fid, fid), "question": questions.get(fid, ""), **entry})
     forward = {c: [{**s, "name": names.get(s["added"], s["added"])} for s in curve] for c, curve in fit["forward"].items()}
+    full = load("forward_full.json") if (ROOT / "forward_full.json").exists() else fit["forward"]
+    forward_full = {c: [{**s, "name": names.get(s["added"], s["added"])} for s in curve] for c, curve in full.items()}
     site = {
         "n_texts": len(texts), "n_prompts": len({t["prompt_id"] for t in texts}),
         "n_test_prompts": len({t["prompt_id"] for t in texts if t["split"] == "test"}),
         "n_eval": len(data.read_jsonl(ROOT / "evasion_base.jsonl")), "surface_names": surface_names,
-        "y_sd": sd, "models": fit["models"], "baselines": fit["baselines"], "forward": forward, "reference": fit["reference"],
+        "y_sd": sd, "models": fit["models"], "baselines": fit["baselines"], "forward": forward, "forward_full": forward_full, "reference": fit["reference"],
         "features": feats, "coef_corr": coef_corr, "judge": load("judge.json"), "causal": causal_rows,
         "causal_confirmed": causal["confirmed"], "cost": cost, "evasion": evasion,
         "rewrite": {"features": [names.get(i, i) for i in rewrite["features"]], "template": rewrite["template"],
