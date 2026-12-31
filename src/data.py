@@ -21,8 +21,10 @@ def write_jsonl(path: Path, rows: list):
 
 
 ARTIFACTS = {
-    "meta": re.compile(r"\bNeed\b|\b\d{2,3} words\b|\bword count\b|\bcount(ed)? (carefully|approx)|\(\d+\)|"
-                       r"\btotal \d+|\b(Check|Ensure|Final)\b[: ]+(no|only|answer|paragraph|one)\b", re.I),
+    # drafting notes or offers that leak into the visible answer (case-sensitive where the trigger word is common prose)
+    "meta": re.compile(r"(?:^|[.!?]\s+)Need\b|\b\d{2,3}(?:[–-]\d{2,3})? words\b|\bword count\b|\bcount(?:ed)? (?:carefully|approx)"
+                       r"|\(\d+\)|\btotal \d+\b|\b(?:Check|Ensure|Final(?: target| answer)?)\b[: ]+(?:no|only|answer|paragraph|one|\d+)\b"
+                       r"|\b(?:shorter|longer|different) version\b|\bI can (?:do that|make it|shorten|expand|adjust)"),
     "spacing": re.compile(r"\w [,.;:!?]"),
 }
 

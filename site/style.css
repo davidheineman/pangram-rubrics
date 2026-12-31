@@ -408,3 +408,11 @@ a { color: inherit; }
 #fig-agree svg { margin: 0 auto; }
 .causal-table { max-width: 520px; margin: 0 auto; }
 .causal-table td:not(:first-child), .causal-table th:not(:first-child) { text-align: center; }
+
+/* tables: one rule under the header, no row rules */
+.data-table td { border-bottom: 0; }
+.data-table tbody tr:first-child td { padding-top: 7px; }
+.tbl-note { color: #8a8a83; font-size: 11.5px; white-space: nowrap; }
+.evasion-table td:first-child { max-width: 300px; }
+#fig-features > svg { display: block; margin-left: auto; margin-right: auto; }
+#fig-features .chart-legend { justify-content: center; }

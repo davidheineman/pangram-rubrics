@@ -10,9 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import data  # noqa: E402
 import surface  # noqa: E402
 
-ROOT = Path("/nlp/scr/dhei/pangram-rubrics/data/pilot")
+ROOT = Path("/nlp/scr/dhei/pangram-rubrics/data/v2")
 OUT = Path(__file__).resolve().parents[1] / "site" / "data" / "site-data.js"
 CLF = ("roberta", "llama", "anagram")
+ROUNDS = ("r1", "r2", "r3")
 
 
 def load(name):
@@ -24,24 +25,17 @@ def logit(p):
     return np.log(p / (1 - p))
 
 
-def artifact_effects():
-    raw = data.read_jsonl(ROOT / "texts_raw.jsonl")
-    scores = data.scores(type("C", (), {"path": ROOT})(), "texts_raw")
-    raw = [t for t in raw if t["id"] in scores and all(scores[t["id"]].get(c) is not None for c in CLF)]
-    tags = [set(data.artifacts(t["text"])) for t in raw]
-    out = []
-    for name, label in (("meta", "leaked drafting notes"), ("unfinished", "ends mid-sentence"),
-                        ("spacing", "spacing glitch (space before punctuation)")):
-        has = np.array([name in t for t in tags])
-        row = {"name": name, "label": label, "prevalence": float(has.mean()), "n": int(has.sum())}
-        for c in CLF:
-            s = np.array([scores[t["id"]][c] for t in raw])
-            row[c] = {"with": float(s[has].mean()), "without": float(s[~has].mean())}
-        out.append(row)
-    clean = np.array([not t for t in tags])
-    example = next(t for t, tg in zip(raw, tags) if "meta" in tg and scores[t["id"]]["roberta"] < 0.3)
-    return {"rows": out, "clean_frac": float(clean.mean()), "n": len(raw),
-            "example": {"text": example["text"], **{c: scores[example["id"]][c] for c in CLF}}}
+def y_sd(texts, scores):
+    # s.d. of each detector's within-prompt logit score on training prompts, to put coefficients on one scale
+    groups = np.array([t["prompt_id"] for t in texts])
+    train = np.array([t["split"] == "train" for t in texts])
+    out = {}
+    for c in CLF:
+        y = logit([scores[t["id"]][c] for t in texts])
+        for g in np.unique(groups):
+            y[groups == g] -= y[groups == g].mean()
+        out[c] = float(y[train].std())
+    return out
 
 
 def examples(texts, scores, labels, features, k=3):
@@ -58,47 +52,53 @@ def examples(texts, scores, labels, features, k=3):
             pairs.append((hi, lo))
     rng.shuffle(pairs)
     names = {f["id"]: f["name"] for f in features}
-    out = []
-    for hi, lo in pairs[:k]:
-        out.append({"instruction": hi["instruction"], "texts": [
-            {"text": t["text"], **{c: scores[t["id"]][c] for c in CLF},
-             "features": [names[f] for f, v in labels[t["id"]].items() if v == 1 and f in names]}
-            for t in (hi, lo)]})
-    return out
+    return [{"instruction": hi["instruction"], "texts": [
+        {"text": t["text"], **{c: scores[t["id"]][c] for c in CLF},
+         "features": [names[f] for f, v in labels[t["id"]].items() if v == 1 and f in names]} for t in (hi, lo)]}
+        for hi, lo in pairs[:k]]
 
 
-def y_sd(texts, scores):
-    # s.d. of each detector's within-prompt logit score on training prompts, to put coefficients on one scale
-    groups = np.array([t["prompt_id"] for t in texts])
-    train = np.array([t["split"] == "train" for t in texts])
-    out = {}
-    for c in CLF:
-        y = logit([scores[t["id"]][c] for t in texts])
-        for g in np.unique(groups):
-            y[groups == g] -= y[groups == g].mean()
-        out[c] = float(y[train].std())
-    return out
+def evasion_examples(k=2):
+    rows = data.read_jsonl(ROOT / "evasion.jsonl")
+    sc = data.scores(type("C", (), {"path": ROOT})(), "evasion")
+    by_row = {}
+    for r in rows:
+        if r["id"] in sc:
+            by_row.setdefault(r["row"], {})[r["method"]] = {"text": r["text"], **{c: sc[r["id"]].get(c) for c in CLF}}
+    want = ("baseline", "rewrite_rubric_style", "rewrite_rubric_full")
+    keys = [row for row, v in by_row.items() if set(want) <= v.keys()]
+    random.Random(1).shuffle(keys)
+    instr = {r["row"]: r["instruction"] for r in rows}
+    return [{"instruction": instr[row], **{m: by_row[row][m] for m in want}} for row in keys[:k]]
 
 
 def main():
     texts = data.read_jsonl(ROOT / "texts.jsonl")
     scores = data.scores(type("C", (), {"path": ROOT})(), "texts")
-    rounds = [r for r in (1, 2, 3) if (ROOT / f"features_v{r}.json").exists()]
-    features = [f for r in rounds for f in load(f"features_v{r}.json")]
-    labels = load("labels_v1.json")
-    for r in rounds[1:]:
-        for tid, extra in load(f"labels_v{r}.json").items():
+    texts = [t for t in texts if all(scores[t["id"]].get(c) is not None for c in CLF)]
+    features = [f for r in ROUNDS for f in load(f"features_{r}.json")]
+    labels = load("labels_r1.json")
+    for r in ROUNDS[1:]:
+        for tid, extra in load(f"labels_{r}.json").items():
             labels[tid].update(extra)
-    fit = load("fit_v4.json") if 3 in rounds else load("fit_v3.json")
-    fit_main = load("fit_v3.json")
+    fit = load("fit.json")
     sd = y_sd(texts, scores)
-    judge = load("judge_v2.json")
-    causal = load("causal_v2.json") if (ROOT / "causal_v2.json").exists() else {}
+    causal = load("causal.json")
     usage = data.read_jsonl(ROOT / "tinker-usage.jsonl")
     by_tag = {}
     for u in usage:
         by_tag[u["tag"]] = by_tag.get(u["tag"], 0) + u["usd"]
-    cost = {"total": sum(by_tag.values()), "by_tag": by_tag, "calls": len(usage)}
+    quest_cost = {"train": 0.0, "eval": 0.0}
+    for path in (ROOT / "quest").glob("row-*.jsonl"):
+        log = data.read_jsonl(path)
+        for r in log[1:]:
+            u = r["usage"]
+            quest_cost[log[0]["prompt"]["split"]] += (u["prefill"] * 0.15 + u["cached"] * 0.015 + u["sample"] * 0.50) / 1e6
+    dpo = load("dpo/final.json") if (ROOT / "dpo" / "final.json").exists() else None
+    evasion = load("evasion_summary.json") if (ROOT / "evasion_summary.json").exists() else {}
+    rewrite = load("rewrite_prompts.json")
+    cost = {"small_total": sum(by_tag.values()), "small_calls": len(usage), "by_tag": by_tag, "quest_mini": quest_cost,
+            "dpo_train": dpo["train_usd_estimate"] if dpo else None}
 
     def scaled(fid):
         entry = fit["features"][fid]
@@ -108,38 +108,36 @@ def main():
         return out
 
     feats = []
-    for name, desc in surface.FEATURES:
-        if name == "unfinished":  # constant on the clean set
+    surface_names = [n for n, _ in surface.FEATURES]
+    sample = [surface.compute(t["text"]) for t in texts[:1000]]
+    for k, (name, desc) in enumerate(surface.FEATURES):
+        if np.std([row[k] for row in sample]) == 0:  # e.g. "ends mid-sentence" is constant on the fixed data
             continue
         feats.append({"id": name, "name": desc, "question": desc, "kind": "surface", **scaled(name)})
     for f in features:
-        feats.append({"id": f["id"], "name": f["name"], "question": f["question"], "more_in": f["more_in"],
-                      "support": f.get("support"), "kind": f"llm-r{f['round']}", **scaled(f["id"])})
-    coef_corr = {}
-    for a, b in combinations(CLF, 2):
-        coef_corr[f"{a}_{b}"] = float(np.corrcoef([f[a]["coef"] for f in feats], [f[b]["coef"] for f in feats])[0, 1])
-
+        feats.append({"id": f["id"], "name": f["name"], "question": f["question"], "kind": f"llm-{f['round']}", **scaled(f["id"])})
+    names = {f["id"]: f["name"] for f in feats}
+    coef_corr = {f"{a}_{b}": float(np.corrcoef([f[a]["coef"] for f in feats], [f[b]["coef"] for f in feats])[0, 1])
+                 for a, b in combinations(CLF, 2)}
+    questions = {f["id"]: f["question"] for f in feats}
     causal_rows = []
-    fmap = {f["id"]: f for f in feats}
-    for key, entry in causal.items():
+    for key, entry in causal["table"].items():
         fid, direction = key.split("/")
-        causal_rows.append({"id": fid, "direction": direction, "name": fmap[fid]["name"] if fid in fmap else fid,
-                            "question": fmap[fid]["question"] if fid in fmap else "", **entry})
-
-    confirmed = {}
-    for c in CLF:
-        ids = sorted({k.split("/")[0] for k in causal if k.split("/")[1] in ("add", "remove")})
-        confirmed[c] = [i for i in ids if (causal[i + "/add"][c]["lo"] > 0 and causal[i + "/remove"][c]["hi"] < 0)
-                        or (causal[i + "/add"][c]["hi"] < 0 and causal[i + "/remove"][c]["lo"] > 0)]
+        causal_rows.append({"id": fid, "direction": direction, "name": names.get(fid, fid), "question": questions.get(fid, ""), **entry})
+    forward = {c: [{**s, "name": names.get(s["added"], s["added"])} for s in curve] for c, curve in fit["forward"].items()}
     site = {
-        "causal_confirmed": confirmed, "n_causal_features": len({k.split("/")[0] for k in causal if k.split("/")[1] in ("add", "remove")}),
         "n_texts": len(texts), "n_prompts": len({t["prompt_id"] for t in texts}),
         "n_test_prompts": len({t["prompt_id"] for t in texts if t["split"] == "test"}),
-        "y_sd": sd, "models": fit["models"], "models_v3": fit_main["models"], "reference": fit["reference"],
-        "features": feats, "coef_corr": coef_corr, "judge": judge, "causal": causal_rows, "cost": cost,
-        "artifacts": artifact_effects(), "examples": examples(texts, scores, labels, features),
-        "n_hypotheses": [len(load(f"hypotheses_v{r}.json")) for r in rounds],
-        "n_features": {f"r{r}": len(load(f"features_v{r}.json")) for r in rounds},
+        "n_eval": len(data.read_jsonl(ROOT / "evasion_base.jsonl")), "surface_names": surface_names,
+        "y_sd": sd, "models": fit["models"], "baselines": fit["baselines"], "forward": forward, "reference": fit["reference"],
+        "features": feats, "coef_corr": coef_corr, "judge": load("judge.json"), "causal": causal_rows,
+        "causal_confirmed": causal["confirmed"], "cost": cost, "evasion": evasion,
+        "rewrite": {"features": [names.get(i, i) for i in rewrite["features"]], "template": rewrite["template"],
+                    "prompts": rewrite["prompts"]},
+        "dpo": dpo, "examples": examples(texts, scores, labels, features),
+        "evasion_examples": evasion_examples() if (ROOT / "evasion.jsonl").exists() else [],
+        "n_hypotheses": {r: len(load(f"hypotheses_{r}.json")) for r in ROUNDS},
+        "n_features": {r: len(load(f"features_{r}.json")) for r in ROUNDS},
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("window.SITE_DATA = " + json.dumps(site, ensure_ascii=False) + ";\n")

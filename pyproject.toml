@@ -16,6 +16,8 @@ dependencies = [
     "numpy>=1.26",
     "scikit-learn>=1.5",
     "matplotlib>=3.9,<4",
+    "tinker-cookbook==0.8.2",
+    "wandb>=0.23,<1",
 ]
 
 [tool.uv]
